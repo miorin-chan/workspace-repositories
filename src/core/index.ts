@@ -1,4 +1,30 @@
-export * from './errors.js'
-export * from './limits.js'
-export * from './paths.js'
-export * from './protocol.js'
+export { RepositoryConfigError } from './errors.js'
+export type { RepositoryConfigErrorCode } from './errors.js'
+export {
+  DIRECTORY_CHECK_MAX,
+  parseDiscoveryTruncation,
+  parseRepositoryLimit,
+  REPOSITORY_CONFIG_PATH_MAX,
+  REPOSITORY_LIMIT_DEFAULT,
+} from './limits.js'
+export type { DiscoveryTruncation, RepositoryLimit } from './limits.js'
+export { repositoryName, validateRelPath, validateRepoPath } from './paths.js'
+export { groupUnlistedRoots, VCS_MARKERS } from './protocol.js'
+export type {
+  BackendPreference,
+  ConfigBackendEntry,
+  ConfigPathEntry,
+  DiscoveredWorkspaceRepository,
+  PreviewRepository,
+  RepositoriesConfigDescription,
+  RepositoriesRules,
+  RepositoryPreviewAnswer,
+  RepositorySource,
+  SaveRepositoriesPayload,
+  UnlistedDirectoryGroup,
+  UnlistedHint,
+  UnlistedRoot,
+  UnlistedScanResult,
+  VcsBackendId,
+  WorkspaceRepositoryListing,
+} from './protocol.js'

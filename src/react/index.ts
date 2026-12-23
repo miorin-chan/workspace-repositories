@@ -1,23 +1,7 @@
-export {
-  createWorkspaceRepoTranslator,
-  formatCount,
-  formatDialogError,
-  formatPlural,
-  interpolate,
-  normalizeWorkspaceRepoLocale,
-  WORKSPACE_REPO_DICTIONARIES,
-} from './locales.js'
+export { WORKSPACE_REPO_DICTIONARIES } from './locales.js'
 export type { TranslateParams, WorkspaceRepoLocale, WorkspaceRepoTranslate } from './locales.js'
 export { provideWorkspaceRepositoryPrimitives } from './primitives.js'
-export type {
-  ButtonVariant,
-  PrimitiveButtonProps,
-  PrimitiveSegmentedControlProps,
-  SegmentedControlOption,
-  StateDotState,
-  TooltipSide,
-  WorkspaceRepositoryPrimitives,
-} from './primitives.js'
+export type { WorkspaceRepositoryPrimitives } from './primitives.js'
 export { RepositoryConfigDialog } from './RepositoryConfigDialog.js'
 export type {
   DialogApiFailure,

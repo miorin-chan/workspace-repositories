@@ -6,7 +6,7 @@
 import { lstat, mkdir, open, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve as resolvePath, sep } from 'node:path'
 
-import { abortError } from '../core/errors.js'
+import { abortError, isAbortError, RepositoryConfigError } from '../core/errors.js'
 
 export interface WorkspaceFsTarget {
   readonly targetKey: string
@@ -99,6 +99,16 @@ async function resolveLexicalCanonical(path: string): Promise<string> {
     const canonicalParent = await resolveLexicalCanonical(parent)
     const tail = path.slice(parent.length).replace(/^[\\/]+/u, '')
     return tail === '' ? canonicalParent : resolvePath(canonicalParent, tail)
+  }
+}
+
+/** Resolve the workspace directory, throwing `no-cwd` when unavailable. */
+export async function requireCwdTarget(fs: WorkspaceFileSystem, cwd: string, signal?: AbortSignal): Promise<WorkspaceFsTarget> {
+  try {
+    return await fs.resolve(cwd, { signal })
+  } catch (error) {
+    if (signal?.aborted || isAbortError(error)) throw error
+    throw new RepositoryConfigError('no-cwd', 'The workspace working directory is not available.')
   }
 }
 

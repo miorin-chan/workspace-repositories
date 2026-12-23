@@ -6,12 +6,11 @@ export {
   findEnclosingRepository,
   mapLimited,
   previewRepositoryRule,
-  requireCwdTarget,
   resolveWorkspaceRepository,
   saveRepositoriesConfig,
 } from './discovery.js'
 export type { DiscoverRepositoriesOptions, EnclosingRepository, ResolvedRepository, SaveRepositoriesBody } from './discovery.js'
-export { createNodeFileSystem, isPathWithin, sameRepoPath } from './fs.js'
+export { createNodeFileSystem, isPathWithin, requireCwdTarget, sameRepoPath } from './fs.js'
 export type {
   WorkspaceFileSystem,
   WorkspaceFsDirEntry,

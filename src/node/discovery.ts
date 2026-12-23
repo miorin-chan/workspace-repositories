@@ -27,23 +27,10 @@ import type {
 } from '../core/protocol.js'
 import type { LoadedRepositoriesConfig } from './config.js'
 import { loadRepositoriesConfig, readRepositoriesRules, writeRepositoriesConfig } from './config.js'
-import type { WorkspaceFileSystem, WorkspaceFsTarget } from './fs.js'
-import { isPathWithin, sameRepoPath } from './fs.js'
+import type { WorkspaceFileSystem, WorkspaceFsDirEntry, WorkspaceFsTarget } from './fs.js'
+import { isPathWithin, requireCwdTarget, sameRepoPath } from './fs.js'
+import { probeUnlistedHint, REPOSITORY_SCAN_IGNORED } from './unlisted.js'
 import { inspectVcsCheckout, markersAt } from './vcs-metadata.js'
-
-/** Directories never worth inspecting as repository roots during discovery. */
-export const REPOSITORY_SCAN_IGNORED = new Set([
-  '.git',
-  '.jj',
-  'node_modules',
-  '.pnpm-store',
-  '.next',
-  '.turbo',
-  '.venv',
-  '__pycache__',
-  '.cache',
-  'target',
-])
 
 const ENCLOSING_MAX_DEPTH = 64
 const INSPECT_CONCURRENCY = 16
@@ -68,6 +55,10 @@ export interface SaveRepositoriesBody {
 export interface DiscoverRepositoriesOptions {
   /** Annotate each discovered repository with pure-FS worktree/commonDir metadata (default `true`). */
   readonly inspectCheckouts?: boolean
+  /** Run the ultra-light depth-2 unlisted container probe using the same top-level listing (default `false`). */
+  readonly includeUnlistedHint?: boolean
+  /** Pre-listed direct children of `cwd` so callers can avoid a second `listDir(cwd)` call. */
+  readonly topEntries?: readonly WorkspaceFsDirEntry[]
 }
 
 /** Run an async mapper over `items` with bounded concurrency. */
@@ -109,13 +100,6 @@ async function resolveTarget(fs: WorkspaceFileSystem, path: string, signal?: Abo
   }
 }
 
-/** Resolve the workspace directory, throwing `no-cwd` when unavailable. */
-export async function requireCwdTarget(fs: WorkspaceFileSystem, cwd: string, signal?: AbortSignal): Promise<WorkspaceFsTarget> {
-  const target = await resolveTarget(fs, cwd, signal)
-  if (target === undefined) throw new RepositoryConfigError('no-cwd', 'The workspace working directory is not available.')
-  return target
-}
-
 async function resolveDirectory(
   fs: WorkspaceFileSystem,
   cwd: WorkspaceFsTarget,
@@ -141,13 +125,16 @@ async function* childDirectories(
   parent: WorkspaceFsTarget,
   boundary: WorkspaceFsTarget,
   signal?: AbortSignal,
+  preloaded?: readonly WorkspaceFsDirEntry[],
 ): AsyncGenerator<{ readonly path: string; readonly target: WorkspaceFsTarget }> {
-  let entries
-  try {
-    entries = await fs.listDir(parent, signal)
-  } catch (error) {
-    if (signal?.aborted || isAbortError(error)) throw error
-    return
+  let entries = preloaded
+  if (entries === undefined) {
+    try {
+      entries = await fs.listDir(parent, signal)
+    } catch (error) {
+      if (signal?.aborted || isAbortError(error)) throw error
+      return
+    }
   }
   const parentPath = fs.processPath(parent)
   for (const entry of entries) {
@@ -245,8 +232,8 @@ function createCollector(
     return true
   }
 
-  async function scanTopLevel(target: WorkspaceFsTarget, source: RepositorySource): Promise<void> {
-    for await (const child of childDirectories(fs, target, cwdTarget, signal)) {
+  async function scanTopLevel(target: WorkspaceFsTarget, source: RepositorySource, preloaded?: readonly WorkspaceFsDirEntry[]): Promise<void> {
+    for await (const child of childDirectories(fs, target, cwdTarget, signal, preloaded)) {
       if (!await inspectTopLevel(child.path, child.target, source)) break
     }
   }
@@ -316,7 +303,16 @@ export async function discoverWorkspaceRepositories(
     if (target !== undefined) await collector.inspectTopLevel(fs.processPath(target), target, { kind: 'repository', path: relPath })
   }
 
-  await collector.scanTopLevel(cwdTarget, { kind: 'default' })
+  let cwdEntries = options?.topEntries
+  if (cwdEntries === undefined) {
+    try {
+      cwdEntries = await fs.listDir(cwdTarget, signal)
+    } catch (error) {
+      if (signal?.aborted || isAbortError(error)) throw error
+      cwdEntries = []
+    }
+  }
+  await collector.scanTopLevel(cwdTarget, { kind: 'default' }, cwdEntries)
 
   for (const relPath of rules.scanDirectories) {
     const target = await resolveDirectory(fs, cwdTarget, relPath, signal)
@@ -337,9 +333,22 @@ export async function discoverWorkspaceRepositories(
     })
   }
 
+  const unlistedHint = options?.includeUnlistedHint === true
+    ? (await probeUnlistedHint(fs, canonicalCwd, signal, {
+        rules,
+        topEntries: cwdEntries,
+        listedRoots: repositories.map(repo => repo.path),
+        listedCommons: repositories.flatMap(repo => (repo.commonDir ? [repo.commonDir] : [])),
+      }).catch(err => {
+        if (signal?.aborted || isAbortError(err)) throw err
+        return { directories: [] }
+      })).directories
+    : []
+
   return {
     repositories,
     truncation,
+    unlistedHint,
     cwd: canonicalCwd,
     configRevision: revision,
     ...(error !== undefined ? { configError: error } : {}),

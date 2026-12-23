@@ -18,10 +18,23 @@ import { validateRelPath } from '../core/paths.js'
 import { groupUnlistedRoots } from '../core/protocol.js'
 import type { RepositoriesRules, UnlistedHint, UnlistedRoot, UnlistedScanResult } from '../core/protocol.js'
 import { loadRepositoriesConfig } from './config.js'
-import { REPOSITORY_SCAN_IGNORED, requireCwdTarget } from './discovery.js'
-import type { WorkspaceFileSystem, WorkspaceFsTarget } from './fs.js'
-import { sameRepoPath } from './fs.js'
+import type { WorkspaceFileSystem, WorkspaceFsDirEntry, WorkspaceFsTarget } from './fs.js'
+import { requireCwdTarget, sameRepoPath } from './fs.js'
 import { inspectVcsCheckout, markersAt } from './vcs-metadata.js'
+
+/** Directories never worth inspecting as repository roots during discovery. */
+export const REPOSITORY_SCAN_IGNORED = new Set([
+  '.git',
+  '.jj',
+  'node_modules',
+  '.pnpm-store',
+  '.next',
+  '.turbo',
+  '.venv',
+  '__pycache__',
+  '.cache',
+  'target',
+])
 
 /** Build, dependency, and cache directories skipped by hint probes and manual deep scans. */
 export const DEEP_SCAN_IGNORED = new Set([
@@ -44,6 +57,7 @@ export interface ProbeUnlistedHintOptions {
   readonly rules?: RepositoriesRules
   readonly listedRoots?: readonly string[]
   readonly listedCommons?: readonly string[]
+  readonly topEntries?: readonly WorkspaceFsDirEntry[]
 }
 
 const hasSamePath = (list: readonly string[], candidate: string) => list.some(item => sameRepoPath(item, candidate))
@@ -69,12 +83,14 @@ export async function probeUnlistedHint(
   const listedRoots = options?.listedRoots ?? []
   const listedCommons = options?.listedCommons ?? []
 
-  let topEntries
-  try {
-    topEntries = await fs.listDir(cwdTarget, signal)
-  } catch (error) {
-    if (signal?.aborted || isAbortError(error)) throw error
-    return { directories: [] }
+  let topEntries = options?.topEntries
+  if (topEntries === undefined) {
+    try {
+      topEntries = await fs.listDir(cwdTarget, signal)
+    } catch (error) {
+      if (signal?.aborted || isAbortError(error)) throw error
+      return { directories: [] }
+    }
   }
 
   const hintDirs: string[] = []

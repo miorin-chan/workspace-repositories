@@ -86,6 +86,7 @@ export interface DiscoveredWorkspaceRepository {
 export interface WorkspaceRepositoryListing {
   repositories: DiscoveredWorkspaceRepository[]
   truncation: DiscoveryTruncation | null
+  unlistedHint: string[]
   cwd: string
   configRevision: string
   configError?: string

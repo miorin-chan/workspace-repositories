@@ -6,6 +6,7 @@ export {
   parseRepositoryLimit,
   REPOSITORY_CONFIG_PATH_MAX,
   REPOSITORY_LIMIT_DEFAULT,
+  UNLISTED_SCAN_REPOSITORY_MAX,
 } from './limits.js'
 export type { DiscoveryTruncation, RepositoryLimit } from './limits.js'
 export { repositoryName, validateRelPath, validateRepoPath } from './paths.js'

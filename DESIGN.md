@@ -27,6 +27,12 @@
   - 顶层规则优先占用预算（`DIRECTORY_CHECK_MAX = 1,000`），
     递归深度 1 扩展使用独立有界预算（`NESTED_DIRECTORY_CHECK_MAX = 4,000`）与防环访问集，
     确保顶层规则不会被嵌套检查挤占。
+  - **单目录自动扇出上限**：自动扫描工作区根目录或深度 2 提示探针检查未配置容器时，
+    若单目录直属候选子目录超过 `AUTO_DIR_CHILDREN_MAX`（128），
+    直接零 `lstat` 熔断跳过（工作区根自动发现熔断时复用 `truncation = 'directory-limit'` 引导用户手动配置或深扫，
+    提示探针则安静跳过该超大容器以免饿死相邻目录）；
+    已发现仓库内自动递归深度 1 展开时单目录上限为 `NESTED_DIR_CHILDREN_MAX`（64）。
+    用户显式配置的 `scanDirectories` 与手动深扫不受该自动小阈值限制。
   - 通过纯文件系统读取 `.git` 文件指针与 `.jj/repo` 指针识别主仓、子模块与 linked worktree，
     无需启动 `git` / `jj` 子进程。
 - **极轻量未纳入提示（`probeUnlistedHint`）**：
@@ -42,7 +48,7 @@
   - `./core`（零 Node/DOM/React）、`./node`（窄文件系统端口 + 标准 `node:fs` 适配）、`./react`（可插拔 UI 原语、
     可替换主题 token 前缀与八语词条）；零 `@deepseek-ai/*` 依赖。
   - 共享 `<RepositoryConfigDialog>` 默认呈现统一的仓库规则、预览、加载上限、已发现仓库列表与手动深扫；
-    支持通过可选属性开启共置仓的后端选择器，并通过 `extraSection` 插槽承载宿主专属扩展控件。
+    支持通过可选属性开启共置仓的后端选择器，并通过 `renderExtra` 插槽承载宿主专属扩展控件。
 
 ## 成功标准
 

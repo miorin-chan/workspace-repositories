@@ -8,6 +8,7 @@ import { relative, sep } from 'node:path'
 
 import { isAbortError } from '../core/errors.js'
 import {
+  AUTO_DIR_CHILDREN_MAX,
   UNLISTED_HINT_CHECK_MAX,
   UNLISTED_HINT_CONTAINER_MAX,
   UNLISTED_SCAN_DEPTH,
@@ -93,13 +94,18 @@ export async function probeUnlistedHint(
     }
   }
 
+  const isHintCandidate = (entry: WorkspaceFsDirEntry) =>
+    entry.type === 'directory' && !entry.name.startsWith('.') && !DEEP_SCAN_IGNORED.has(entry.name)
+
+  const topCandidates = topEntries.filter(isHintCandidate)
+  if (topCandidates.length > AUTO_DIR_CHILDREN_MAX) return { directories: [] }
+
   const hintDirs: string[] = []
   let containersInspected = 0
   let checks = 0
 
-  for (const entry of topEntries) {
+  for (const entry of topCandidates) {
     if (containersInspected >= UNLISTED_HINT_CONTAINER_MAX || checks >= UNLISTED_HINT_CHECK_MAX) break
-    if (entry.type !== 'directory' || entry.name.startsWith('.') || DEEP_SCAN_IGNORED.has(entry.name)) continue
     if (configuredScanDirs.has(entry.name) || !fs.contains(cwdTarget, entry.target)) continue
 
     const containerPath = fs.processPath(entry.target)
@@ -116,9 +122,11 @@ export async function probeUnlistedHint(
       continue
     }
 
-    for (const child of children) {
+    const childCandidates = children.filter(isHintCandidate)
+    if (childCandidates.length > AUTO_DIR_CHILDREN_MAX) continue
+
+    for (const child of childCandidates) {
       if (checks >= UNLISTED_HINT_CHECK_MAX) break
-      if (child.type !== 'directory' || child.name.startsWith('.') || DEEP_SCAN_IGNORED.has(child.name)) continue
       if (!fs.contains(cwdTarget, child.target) || configuredRepos.has(`${entry.name}/${child.name}`)) continue
 
       const childPath = fs.processPath(child.target)

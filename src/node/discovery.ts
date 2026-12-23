@@ -7,7 +7,9 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import { isAbortError, RepositoryConfigError } from '../core/errors.js'
 import {
+  AUTO_DIR_CHILDREN_MAX,
   DIRECTORY_CHECK_MAX,
+  NESTED_DIR_CHILDREN_MAX,
   NESTED_DIRECTORY_CHECK_MAX,
   NESTED_MAX_DEPTH,
   REPOSITORY_LIMIT_DEFAULT,
@@ -120,35 +122,37 @@ function directChild(parent: string, path: string): boolean {
   return !sameRepoPath(parent, path) && sameRepoPath(parent, dirname(path)) && !REPOSITORY_SCAN_IGNORED.has(repositoryName(path))
 }
 
-async function* childDirectories(
+async function listChildDirectories(
   fs: WorkspaceFileSystem,
   parent: WorkspaceFsTarget,
   boundary: WorkspaceFsTarget,
   signal?: AbortSignal,
   preloaded?: readonly WorkspaceFsDirEntry[],
-): AsyncGenerator<{ readonly path: string; readonly target: WorkspaceFsTarget }> {
+  maxChildren?: number,
+): Promise<{ readonly children: Array<{ readonly path: string; readonly target: WorkspaceFsTarget }>; readonly exceeded: boolean }> {
   let entries = preloaded
   if (entries === undefined) {
     try {
       entries = await fs.listDir(parent, signal)
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) throw error
-      return
+      return { children: [], exceeded: false }
     }
   }
   const parentPath = fs.processPath(parent)
+  const children: Array<{ readonly path: string; readonly target: WorkspaceFsTarget }> = []
   for (const entry of entries) {
+    if (entry.type !== 'directory' || REPOSITORY_SCAN_IGNORED.has(entry.name)) continue
     const path = fs.processPath(entry.target)
-    if (
-      entry.type === 'directory'
-      && !REPOSITORY_SCAN_IGNORED.has(entry.name)
-      && fs.contains(boundary, entry.target)
-      && fs.contains(parent, entry.target)
-      && directChild(parentPath, path)
-    ) {
-      yield { path, target: entry.target }
+    if (!fs.contains(boundary, entry.target) || !fs.contains(parent, entry.target) || !directChild(parentPath, path)) {
+      continue
     }
+    if (maxChildren !== undefined && children.length >= maxChildren) {
+      return { children: [], exceeded: true }
+    }
+    children.push({ path, target: entry.target })
   }
+  return { children, exceeded: false }
 }
 
 async function enclosingRepository(
@@ -232,8 +236,18 @@ function createCollector(
     return true
   }
 
-  async function scanTopLevel(target: WorkspaceFsTarget, source: RepositorySource, preloaded?: readonly WorkspaceFsDirEntry[]): Promise<void> {
-    for await (const child of childDirectories(fs, target, cwdTarget, signal, preloaded)) {
+  async function scanTopLevel(
+    target: WorkspaceFsTarget,
+    source: RepositorySource,
+    preloaded?: readonly WorkspaceFsDirEntry[],
+    maxChildren?: number,
+  ): Promise<void> {
+    const { children, exceeded } = await listChildDirectories(fs, target, cwdTarget, signal, preloaded, maxChildren)
+    if (exceeded) {
+      truncation ??= 'directory-limit'
+      return
+    }
+    for (const child of children) {
       if (!await inspectTopLevel(child.path, child.target, source)) break
     }
   }
@@ -254,7 +268,12 @@ function createCollector(
     for (let head = 0; head < queue.length; head += 1) {
       const current = queue[head]
       if (current.depth >= NESTED_MAX_DEPTH) continue
-      for await (const child of childDirectories(fs, current.target, cwdTarget, signal)) {
+      const { children, exceeded } = await listChildDirectories(fs, current.target, cwdTarget, signal, undefined, NESTED_DIR_CHILDREN_MAX)
+      if (exceeded) {
+        truncation ??= 'directory-limit'
+        continue
+      }
+      for (const child of children) {
         if (nestedChecked === NESTED_DIRECTORY_CHECK_MAX) {
           truncation ??= 'directory-limit'
           return
@@ -312,7 +331,7 @@ export async function discoverWorkspaceRepositories(
       cwdEntries = []
     }
   }
-  await collector.scanTopLevel(cwdTarget, { kind: 'default' }, cwdEntries)
+  await collector.scanTopLevel(cwdTarget, { kind: 'default' }, cwdEntries, AUTO_DIR_CHILDREN_MAX)
 
   for (const relPath of rules.scanDirectories) {
     const target = await resolveDirectory(fs, cwdTarget, relPath, signal)

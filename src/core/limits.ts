@@ -21,6 +21,19 @@ export const NESTED_DIRECTORY_CHECK_MAX = 4000
 /** Maximum recursive depth when chaining direct-child repositories inside repositories. */
 export const NESTED_MAX_DEPTH = 16
 
+/**
+ * Per-directory direct candidate-subdirectory cap for automatic `cwd` discovery
+ * and depth-2 hint container probing. Exceeding this threshold skips automatic
+ * marker checks on that directory (manual rules and deep scans stay available).
+ */
+export const AUTO_DIR_CHILDREN_MAX = 128
+
+/**
+ * Per-directory direct candidate-subdirectory cap when automatically expanding
+ * depth-1 nested repositories inside an already-discovered repository.
+ */
+export const NESTED_DIR_CHILDREN_MAX = 64
+
 /** Maximum depth-1 container directories inspected by the ultra-light unlisted hint probe. */
 export const UNLISTED_HINT_CONTAINER_MAX = 32
 

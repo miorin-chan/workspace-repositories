@@ -1,7 +1,9 @@
 export { RepositoryConfigError } from './errors.js'
 export type { RepositoryConfigErrorCode } from './errors.js'
 export {
+  AUTO_DIR_CHILDREN_MAX,
   DIRECTORY_CHECK_MAX,
+  NESTED_DIR_CHILDREN_MAX,
   parseDiscoveryTruncation,
   parseRepositoryLimit,
   REPOSITORY_CONFIG_PATH_MAX,

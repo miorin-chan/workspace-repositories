@@ -6,8 +6,10 @@ import test from 'node:test'
 import type { TestContext } from 'node:test'
 
 import {
+  AUTO_DIR_CHILDREN_MAX,
   DIRECTORY_CHECK_MAX,
   groupUnlistedRoots,
+  NESTED_DIR_CHILDREN_MAX,
   parseRepositoryLimit,
   REPOSITORY_LIMIT_DEFAULT,
   validateRelPath,
@@ -275,6 +277,101 @@ test('probeUnlistedHint stays depth-2 lightweight and scanUnlistedRepositories g
     listedCommons: listedAfter.repositories.flatMap(r => (r.commonDir ? [r.commonDir] : [])),
   })
   assert.deepEqual(hintAfter.directories, [])
+})
+
+test('per-directory automatic fan-out caps short-circuit huge folders without starving siblings or explicit rules', async t => {
+  const cwd = tempWorkspace(t)
+  makeGitRepo(cwd)
+
+  // At the exact AUTO_DIR_CHILDREN_MAX boundary, automatic cwd discovery succeeds cleanly.
+  makeGitRepo(join(cwd, 'r0'))
+  for (let i = 1; i < AUTO_DIR_CHILDREN_MAX; i += 1) mkdirSync(join(cwd, `d-${i}`), { recursive: true })
+  const atLimit = await discoverWorkspaceRepositories(fs, cwd, undefined, { includeUnlistedHint: true })
+  assert.equal(atLimit.truncation, null)
+  assert.ok(atLimit.repositories.some(r => r.path === join(cwd, 'r0')))
+
+  // One more child exceeds AUTO_DIR_CHILDREN_MAX: automatic cwd children are skipped with zero lstat calls,
+  // while explicit repositories and scanDirectories still resolve normally.
+  mkdirSync(join(cwd, 'overflow'), { recursive: true })
+  makeGitRepo(join(cwd, 'explicit-group', 'sub-repo'))
+  const lstatPaths: string[] = []
+  const tracedFs = {
+    ...fs,
+    lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal) {
+      lstatPaths.push(path)
+      return fs.lstat(path, opts, signal)
+    },
+  }
+  const overAuto = await discoverWorkspaceRepositories(tracedFs, cwd, undefined, { includeUnlistedHint: true })
+  assert.equal(overAuto.truncation, 'directory-limit')
+  assert.deepEqual(overAuto.repositories.map(r => r.path), [cwd])
+  assert.deepEqual(overAuto.unlistedHint, [])
+  assert.equal(lstatPaths.some(p => p.includes('/d-1/')), false, 'must not lstat children once fan-out cap trips')
+
+  // Explicit scanDirectories bypass the small automatic cap.
+  await saveRepositoriesConfig(fs, cwd, null, {
+    revision: 'absent',
+    scanDirectories: ['explicit-group'],
+    repositories: ['r0'],
+    repositoryLimit: REPOSITORY_LIMIT_DEFAULT,
+    backends: [],
+  })
+  const explicit = await discoverWorkspaceRepositories(fs, cwd)
+  assert.equal(explicit.truncation, 'directory-limit')
+  assert.deepEqual(
+    explicit.repositories.map(r => r.path).sort(),
+    [cwd, join(cwd, 'explicit-group', 'sub-repo'), join(cwd, 'r0')].sort(),
+  )
+
+  // Recursive depth-1 cap (NESTED_DIR_CHILDREN_MAX): a wide repo trips the cap without starving a sibling repo,
+  // while a repo at the exact cap still expands its nested child repo.
+  const nestedWs = tempWorkspace(t)
+  const exactRepo = join(nestedWs, 'exact-repo')
+  const wideRepo = join(nestedWs, 'wide-repo')
+  const siblingRepo = join(nestedWs, 'sibling-repo')
+  makeGitRepo(exactRepo)
+  makeGitRepo(join(exactRepo, 'child-ok'))
+  for (let i = 1; i < NESTED_DIR_CHILDREN_MAX; i += 1) mkdirSync(join(exactRepo, `f-${i}`), { recursive: true })
+
+  makeGitRepo(wideRepo)
+  makeGitRepo(join(wideRepo, 'child-skipped'))
+  for (let i = 1; i <= NESTED_DIR_CHILDREN_MAX; i += 1) mkdirSync(join(wideRepo, `w-${i}`), { recursive: true })
+
+  makeGitRepo(siblingRepo)
+  makeGitRepo(join(siblingRepo, 'child-sibling'))
+
+  const nestedLstats: string[] = []
+  const nestedRes = await discoverWorkspaceRepositories({
+    ...fs,
+    lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal) {
+      nestedLstats.push(path)
+      return fs.lstat(path, opts, signal)
+    },
+  }, nestedWs)
+  assert.equal(nestedRes.truncation, 'directory-limit')
+  assert.deepEqual(
+    nestedRes.repositories.map(r => r.path).sort(),
+    [exactRepo, join(exactRepo, 'child-ok'), siblingRepo, join(siblingRepo, 'child-sibling'), wideRepo].sort(),
+  )
+  assert.equal(nestedLstats.some(p => p.includes('/wide-repo/w-1/')), false)
+
+  // probeUnlistedHint skips a giant unconfigured container (> AUTO_DIR_CHILDREN_MAX) with zero child lstats
+  // and still detects a normal sibling container.
+  const hintWs = tempWorkspace(t)
+  const giant = join(hintWs, 'aaa-giant')
+  for (let i = 0; i <= AUTO_DIR_CHILDREN_MAX; i += 1) mkdirSync(join(giant, `item-${i}`), { recursive: true })
+  makeGitRepo(join(hintWs, 'zzz-plugins', 'p1'))
+
+  const hintLstats: string[] = []
+  const hint = await probeUnlistedHint({
+    ...fs,
+    lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal) {
+      hintLstats.push(path)
+      return fs.lstat(path, opts, signal)
+    },
+  }, hintWs)
+  assert.deepEqual(hint.directories, ['zzz-plugins'])
+  assert.equal(hintLstats.some(p => p.includes('/aaa-giant/item-')), false)
 })
 
 test('workspaceRepositoriesStyles rewrites token prefix cleanly', () => {

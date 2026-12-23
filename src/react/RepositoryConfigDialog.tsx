@@ -113,7 +113,7 @@ export interface RepositoryConfigDialogProps {
   /** Show repository load-limit selector (default `true`). */
   showLimitControl?: boolean
   /** Optional host-specific extra controls rendered inside the dialog body (for example VCS Panel batch concurrency). */
-  extraSection?: ReactNode
+  extraSection?: ReactNode | ((state: { readonly disabled: boolean }) => ReactNode)
   /** Whether host-managed extra controls currently hold unsaved edits. */
   extraChanged?: boolean
   /** Save hook invoked alongside or instead of `api.saveConfig` when `extraChanged` is true. */
@@ -873,7 +873,7 @@ export function RepositoryConfigDialog({
                   </p>
                 </section>
               ) : null}
-              {extraSection}
+              {typeof extraSection === 'function' ? extraSection({ disabled: !editing }) : extraSection}
             </>
           )}
 

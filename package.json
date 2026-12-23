@@ -69,5 +69,13 @@
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miorin-chan/workspace-repositories.git"
+  },
+  "homepage": "https://github.com/miorin-chan/workspace-repositories#readme",
+  "bugs": {
+    "url": "https://github.com/miorin-chan/workspace-repositories/issues"
   }
 }

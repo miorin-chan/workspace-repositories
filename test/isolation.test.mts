@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { WORKSPACE_REPO_DICTIONARIES } from '../dist/react/index.js'
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+
+function filesUnder(dir: string): string[] {
+  return readdirSync(join(ROOT, dir), { withFileTypes: true, recursive: true })
+    .filter(entry => entry.isFile())
+    .map(entry => join(entry.parentPath, entry.name))
+}
+
+function specifiersOf(source: string): string[] {
+  return [...source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(['"])([^'"]+)\1/gu)].map(match => match[2])
+}
+
+function graphOf(entry: string): { files: string[]; bare: Set<string> } {
+  const seen = new Set<string>()
+  const bare = new Set<string>()
+  const pending = [entry]
+  while (pending.length > 0) {
+    const file = pending.pop() as string
+    if (seen.has(file)) continue
+    seen.add(file)
+    for (const specifier of specifiersOf(readFileSync(file, 'utf8'))) {
+      if (!specifier.startsWith('.')) {
+        bare.add(specifier)
+        continue
+      }
+      const target = resolve(dirname(file), specifier)
+      const candidates = file.endsWith('.d.ts') ? [target.replace(/\.js$/u, '.d.ts'), target] : [target]
+      const found = candidates.find(candidate => existsSync(candidate))
+      assert.ok(found !== undefined, `${file} imports missing ${specifier}`)
+      pending.push(found)
+    }
+  }
+  return { files: [...seen], bare }
+}
+
+test('sources, tests, dist, and manifest import nothing from @deepseek-ai', () => {
+  const offenders = ['src', 'test', 'dist']
+    .flatMap(filesUnder)
+    .filter(file => /\.(?:m?ts|tsx|js)$/u.test(file))
+    .filter(file => specifiersOf(readFileSync(file, 'utf8')).some(specifier => specifier.startsWith('@deepseek-ai/')))
+  assert.deepEqual(offenders, [])
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+  const dependencies = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']
+    .flatMap(field => Object.keys(manifest[field] ?? {}))
+  assert.deepEqual(dependencies.filter(name => name.startsWith('@deepseek-ai/')), [])
+})
+
+test('core and react load no Node module and no node-layer module at runtime', () => {
+  for (const entry of ['dist/core/index.js', 'dist/react/index.js']) {
+    const { files, bare } = graphOf(join(ROOT, entry))
+    assert.deepEqual([...bare].filter(specifier => specifier.startsWith('node:')), [], entry)
+    assert.deepEqual(files.filter(file => file.includes(`${join('dist', 'node')}`)), [], entry)
+  }
+  const { bare } = graphOf(join(ROOT, 'dist/react/index.js'))
+  assert.deepEqual([...bare].sort(), ['react', 'react/jsx-runtime'])
+})
+
+test('core and react declarations stay independent of node and expose no Node ambient type', () => {
+  for (const entry of ['dist/core/index.d.ts', 'dist/react/index.d.ts']) {
+    const { files, bare } = graphOf(join(ROOT, entry))
+    assert.deepEqual([...bare].filter(specifier => specifier.startsWith('node:')), [], entry)
+    assert.deepEqual(files.filter(file => file.includes(`${join('dist', 'node')}`)), [], entry)
+    for (const file of files) {
+      const text = readFileSync(file, 'utf8')
+      assert.doesNotMatch(text, /\bNodeJS\.|\bBuffer\b|<reference types="node"/u, file)
+    }
+  }
+})
+
+test('all 8 locale dictionaries match required keys and placeholder names', () => {
+  const en = WORKSPACE_REPO_DICTIONARIES.en
+  const requiredKeys = Object.keys(en).filter(key => !/\.(?:one|few|many)$/u.test(key))
+  const placeholdersOf = (text: string) => [...text.matchAll(/\{([a-zA-Z0-9_]+)\}/gu)].map(m => m[1]).sort()
+
+  for (const [locale, dict] of Object.entries(WORKSPACE_REPO_DICTIONARIES)) {
+    for (const key of requiredKeys) {
+      assert.ok(typeof dict[key] === 'string' && dict[key].length > 0, `${locale} missing key ${key}`)
+      assert.deepEqual(placeholdersOf(dict[key]), placeholdersOf(en[key]), `${locale}:${key} placeholder mismatch`)
+    }
+  }
+})

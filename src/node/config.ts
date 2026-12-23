@@ -1,5 +1,6 @@
 /**
- * Reading and atomic version-guarded writing of `<workspace>/.dsh/repositories.json`.
+ * Reading and atomic version-guarded writing of `<workspace>/.dsh/*.json`
+ * configs, including the shared `<workspace>/.dsh/repositories.json`.
  */
 
 import { createHash } from 'node:crypto'
@@ -14,18 +15,17 @@ import {
 import type { RepositoryLimit } from '../core/limits.js'
 import { validateRelPath, validateRepoPath } from '../core/paths.js'
 import type { BackendPreference, RepositoriesRules, VcsBackendId } from '../core/protocol.js'
-import type { WorkspaceFileSystem, WorkspaceFsInfo, WorkspaceFsTarget, WorkspaceFsVersion, WorkspaceFsWriteIntent } from './fs.js'
+import type { WorkspaceFileSystem, WorkspaceFsTarget, WorkspaceFsVersion, WorkspaceFsWriteIntent } from './fs.js'
 import { sameRepoPath } from './fs.js'
 
 const MAX_BYTES = 64 * 1024
 const BACKENDS = new Set<VcsBackendId>(['git', 'jujutsu'])
 const CONFIG_INVALID = 'repository-config-invalid'
+const CONFLICT_CODES = new Set(['FS_STALE_VERSION', 'FS_NOT_OBSERVED', 'FS_ALREADY_EXISTS'])
 
-/** Relative directory and filename of the shared workspace repository config. */
 export const REPOSITORIES_CONFIG_DIR = '.dsh'
 export const REPOSITORIES_CONFIG_FILE = 'repositories.json'
 
-/** Default empty discovery rules. */
 export const DEFAULT_REPOSITORIES_RULES: RepositoriesRules = Object.freeze({
   scanDirectories: Object.freeze([]),
   repositories: Object.freeze([]),
@@ -33,7 +33,15 @@ export const DEFAULT_REPOSITORIES_RULES: RepositoriesRules = Object.freeze({
   backends: Object.freeze([]),
 })
 
-/** One config read: validated rules, optimistic-concurrency revision, and any load error. */
+/** One read of a version-guarded JSON file under `<workspace>/.dsh/`. */
+export interface LoadedWorkspaceJson<T> {
+  value: T
+  revision: string
+  version?: WorkspaceFsVersion
+  error?: string
+}
+
+/** One `.dsh/repositories.json` read: validated rules, optimistic revision, and any load error. */
 export interface LoadedRepositoriesConfig {
   rules: RepositoriesRules
   revision: string
@@ -41,14 +49,91 @@ export interface LoadedRepositoriesConfig {
   error?: string
 }
 
-/** Optional subpath override when a host stores the file elsewhere inside the workspace. */
-export interface RepositoriesConfigOptions {
-  readonly configDir?: string
-  readonly configFile?: string
+/** Resolve `<cwd>/.dsh/<fileName>`, refusing symlinked directories, symlinked files, or escapes. */
+async function workspaceConfigTarget(
+  fs: WorkspaceFileSystem,
+  cwd: WorkspaceFsTarget,
+  fileName: string,
+  signal?: AbortSignal,
+): Promise<WorkspaceFsTarget> {
+  const directory = join(fs.processPath(cwd), REPOSITORIES_CONFIG_DIR)
+  const path = join(directory, fileName)
+  const info = await fs.lstat(directory, {}, signal)
+  const file = info?.type === 'directory' ? await fs.lstat(path, {}, signal) : undefined
+  if ((info !== undefined && info.type !== 'directory') || file?.type === 'symlink') {
+    throw new RepositoryConfigError('repository-path-unavailable', 'The repository configuration path is unavailable.')
+  }
+  const target = await fs.resolve(path, { signal })
+  if (!fs.contains(cwd, target) || !sameRepoPath(path, fs.processPath(target))) {
+    throw new RepositoryConfigError('repository-path-unavailable', 'The repository configuration path is unavailable.')
+  }
+  return target
 }
 
-function isRelativePaths(items: readonly unknown[]): items is readonly string[] {
-  return items.every(item => validateRelPath(item) !== undefined)
+/** Read and validate `<cwd>/.dsh/<fileName>` with TOCTOU version checks and a content hash revision. */
+export async function loadWorkspaceJson<T>(
+  fs: WorkspaceFileSystem,
+  cwd: WorkspaceFsTarget,
+  fileName: string,
+  defaults: T,
+  parse: (raw: unknown) => T,
+  signal?: AbortSignal,
+): Promise<LoadedWorkspaceJson<T>> {
+  try {
+    const target = await workspaceConfigTarget(fs, cwd, fileName, signal)
+    const info = await fs.stat(target, signal)
+    if (info === undefined) return { value: defaults, revision: 'absent' }
+    if (info.type !== 'file') return { value: defaults, revision: 'invalid', error: CONFIG_INVALID }
+    const bytes = await fs.readBytes(target, signal, MAX_BYTES)
+    if ((await fs.stat(target, signal))?.version !== info.version) {
+      return { value: defaults, revision: 'invalid', error: 'repository-config-conflict' }
+    }
+    const revision = createHash('sha256').update(info.version).update('\0').update(bytes).digest('hex')
+    const value = parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
+    return { value, revision, version: info.version }
+  } catch (error) {
+    if (signal?.aborted || isAbortError(error)) throw error
+    const code = errorCode(error)
+    return {
+      value: defaults,
+      revision: 'invalid',
+      error: code === 'repository-path-unavailable' ? code : CONFIG_INVALID,
+    }
+  }
+}
+
+/** Write `<cwd>/.dsh/<fileName>` atomically under the version token read during load. */
+export async function writeWorkspaceJson(
+  fs: WorkspaceFileSystem,
+  cwd: WorkspaceFsTarget,
+  fileName: string,
+  expectedVersion: WorkspaceFsVersion | undefined,
+  payload: unknown,
+  scopeId: string | null,
+  signal?: AbortSignal,
+): Promise<void> {
+  const text = `${JSON.stringify(payload, null, 2)}\n`
+  if (Buffer.byteLength(text) > MAX_BYTES) {
+    throw new RepositoryConfigError(CONFIG_INVALID, 'The configuration exceeds the size limit.')
+  }
+  const target = await workspaceConfigTarget(fs, cwd, fileName, signal)
+  const expected: WorkspaceFsWriteIntent = expectedVersion === undefined
+    ? { kind: 'createIfAbsent' }
+    : { kind: 'replaceIfVersion', version: expectedVersion }
+  try {
+    await fs.writeText(target, text, expected, signal, {
+      mode: 'workspace-write',
+      workspaceRoot: fs.processPath(cwd),
+      scope: scopeId ?? undefined,
+    })
+  } catch (error) {
+    if (signal?.aborted || isAbortError(error)) throw error
+    const code = errorCode(error)
+    if (code !== undefined && CONFLICT_CODES.has(code)) {
+      throw new RepositoryConfigError('repository-config-conflict', 'The repository configuration changed. Reload it before saving.')
+    }
+    throw new RepositoryConfigError('repository-config-write-failed', 'The repository configuration could not be saved.')
+  }
 }
 
 function readBackends(value: unknown): BackendPreference[] {
@@ -56,9 +141,8 @@ function readBackends(value: unknown): BackendPreference[] {
   if (!Array.isArray(value) || value.length > REPOSITORY_CONFIG_PATH_MAX) {
     throw new RepositoryConfigError(CONFIG_INVALID, 'Backend preferences must be a list of path and backend pairs.')
   }
-  const entries: readonly unknown[] = value
   const seen = new Set<string>()
-  return entries.map(entry => {
+  return (value as readonly unknown[]).map(entry => {
     if (!isRecord(entry) || Object.keys(entry).some(key => key !== 'path' && key !== 'vcs')) {
       throw new RepositoryConfigError(CONFIG_INVALID, 'Each backend preference names a path and a backend.')
     }
@@ -77,11 +161,11 @@ function readPathList(value: Record<string, unknown>, key: 'scanDirectories' | '
   if (raw !== undefined && !Array.isArray(raw)) {
     throw new RepositoryConfigError(CONFIG_INVALID, 'Repository configuration paths must be relative to this workspace directory.')
   }
-  const items: readonly unknown[] = raw === undefined ? [] : raw
-  if (items.length > REPOSITORY_CONFIG_PATH_MAX || !isRelativePaths(items)) {
+  const items: readonly unknown[] = raw ?? []
+  if (items.length > REPOSITORY_CONFIG_PATH_MAX || !items.every(item => validateRelPath(item) !== undefined)) {
     throw new RepositoryConfigError(CONFIG_INVALID, 'Repository configuration paths must be relative to this workspace directory.')
   }
-  return [...new Set(items)]
+  return [...new Set(items as readonly string[])]
 }
 
 function readRepositoryLimit(value: unknown): RepositoryLimit {
@@ -109,58 +193,18 @@ export function readRepositoriesRules(value: unknown): RepositoriesRules {
   }
 }
 
-/** Resolve `<cwd>/.dsh/repositories.json`, refusing symlinked directories, symlinked files, or escapes. */
-async function configTarget(
-  fs: WorkspaceFileSystem,
-  cwd: WorkspaceFsTarget,
-  signal?: AbortSignal,
-  options?: RepositoriesConfigOptions,
-): Promise<WorkspaceFsTarget> {
-  const dirName = options?.configDir ?? REPOSITORIES_CONFIG_DIR
-  const fileName = options?.configFile ?? REPOSITORIES_CONFIG_FILE
-  const directory = join(fs.processPath(cwd), dirName)
-  const path = join(directory, fileName)
-  const info = await fs.lstat(directory, {}, signal)
-  const file = info?.type === 'directory' ? await fs.lstat(path, {}, signal) : undefined
-  if ((info !== undefined && info.type !== 'directory') || file?.type === 'symlink') {
-    throw new RepositoryConfigError('repository-path-unavailable', 'The repository configuration path is unavailable.')
-  }
-  const target = await fs.resolve(path, { signal })
-  if (!fs.contains(cwd, target) || !sameRepoPath(path, fs.processPath(target))) {
-    throw new RepositoryConfigError('repository-path-unavailable', 'The repository configuration path is unavailable.')
-  }
-  return target
-}
-
 /** Load `<cwd>/.dsh/repositories.json` with freshness verification. */
 export async function loadRepositoriesConfig(
   fs: WorkspaceFileSystem,
   cwd: WorkspaceFsTarget,
   signal?: AbortSignal,
-  options?: RepositoriesConfigOptions,
 ): Promise<LoadedRepositoriesConfig> {
-  let bytes: Uint8Array
-  let info: WorkspaceFsInfo | undefined
-  try {
-    const target = await configTarget(fs, cwd, signal, options)
-    info = await fs.stat(target, signal)
-    if (info === undefined) return { rules: DEFAULT_REPOSITORIES_RULES, revision: 'absent' }
-    if (info.type !== 'file') return { rules: DEFAULT_REPOSITORIES_RULES, revision: 'invalid', error: CONFIG_INVALID }
-    bytes = await fs.readBytes(target, signal, MAX_BYTES)
-    if ((await fs.stat(target, signal))?.version !== info.version) {
-      return { rules: DEFAULT_REPOSITORIES_RULES, revision: 'invalid', error: 'repository-config-conflict' }
-    }
-    const revision = createHash('sha256').update(info.version).update('\0').update(bytes).digest('hex')
-    const rules = readRepositoriesRules(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
-    return { rules, revision, version: info.version }
-  } catch (error) {
-    if (signal?.aborted || isAbortError(error)) throw error
-    const code = errorCode(error)
-    return {
-      rules: DEFAULT_REPOSITORIES_RULES,
-      revision: 'invalid',
-      error: code === 'repository-path-unavailable' ? code : CONFIG_INVALID,
-    }
+  const loaded = await loadWorkspaceJson(fs, cwd, REPOSITORIES_CONFIG_FILE, DEFAULT_REPOSITORIES_RULES, readRepositoriesRules, signal)
+  return {
+    rules: loaded.value,
+    revision: loaded.revision,
+    ...(loaded.version !== undefined ? { version: loaded.version } : {}),
+    ...(loaded.error !== undefined ? { error: loaded.error } : {}),
   }
 }
 
@@ -172,33 +216,11 @@ export async function writeRepositoriesConfig(
   rules: RepositoriesRules,
   scopeId: string | null,
   signal?: AbortSignal,
-  options?: RepositoriesConfigOptions,
 ): Promise<void> {
-  const text = `${JSON.stringify({
+  await writeWorkspaceJson(fs, cwd, REPOSITORIES_CONFIG_FILE, current.version, {
     scanDirectories: rules.scanDirectories,
     repositories: rules.repositories,
     ...(rules.repositoryLimit === REPOSITORY_LIMIT_DEFAULT ? {} : { repositoryLimit: rules.repositoryLimit }),
     ...(rules.backends.length === 0 ? {} : { backends: rules.backends }),
-  }, null, 2)}\n`
-  if (Buffer.byteLength(text) > MAX_BYTES) {
-    throw new RepositoryConfigError(CONFIG_INVALID, 'The repository configuration exceeds the size limit.')
-  }
-  const target = await configTarget(fs, cwd, signal, options)
-  const expected: WorkspaceFsWriteIntent = current.version === undefined
-    ? { kind: 'createIfAbsent' }
-    : { kind: 'replaceIfVersion', version: current.version }
-  try {
-    await fs.writeText(target, text, expected, signal, {
-      mode: 'workspace-write',
-      workspaceRoot: fs.processPath(cwd),
-      scope: scopeId === null ? undefined : scopeId,
-    })
-  } catch (error) {
-    if (signal?.aborted || isAbortError(error)) throw error
-    const code = errorCode(error)
-    if (code !== undefined && ['FS_STALE_VERSION', 'FS_NOT_OBSERVED', 'FS_ALREADY_EXISTS'].includes(code)) {
-      throw new RepositoryConfigError('repository-config-conflict', 'The repository configuration changed. Reload it before saving.')
-    }
-    throw new RepositoryConfigError('repository-config-write-failed', 'The repository configuration could not be saved.')
-  }
+  }, scopeId, signal)
 }

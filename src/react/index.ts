@@ -12,10 +12,7 @@ export { provideWorkspaceRepositoryPrimitives } from './primitives.js'
 export type {
   ButtonVariant,
   PrimitiveButtonProps,
-  PrimitiveInputProps,
   PrimitiveSegmentedControlProps,
-  PrimitiveStateDotProps,
-  PrimitiveTooltipProps,
   SegmentedControlOption,
   StateDotState,
   TooltipSide,

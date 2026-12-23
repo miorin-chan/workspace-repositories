@@ -1,14 +1,7 @@
 /**
  * Pure-filesystem unlisted repository discovery:
- *
- * 1. {@link probeUnlistedHint}: ultra-light depth-2 check (capped at 32 depth-1
- *    containers and 256 marker checks, short-circuiting each container after 1 hit)
- *    for quiet, non-blocking workspace hints.
- * 2. {@link scanUnlistedRepositories}: on-demand manual BFS deep scan that skips
- *    build/cache trees, prunes inside discovered child repositories, deduplicates
- *    linked Git worktrees and Jujutsu workspaces via pure FS metadata (zero
- *    subprocesses), and groups multi-repo parent containers for one-click
- *    `scanDirectories` addition.
+ * - {@link probeUnlistedHint}: ultra-light depth-2 short-circuit hint probe.
+ * - {@link scanUnlistedRepositories}: bounded manual BFS deep scan grouped by container directory.
  */
 
 import { relative, sep } from 'node:path'
@@ -24,53 +17,44 @@ import {
 import { validateRelPath } from '../core/paths.js'
 import { groupUnlistedRoots } from '../core/protocol.js'
 import type { RepositoriesRules, UnlistedHint, UnlistedRoot, UnlistedScanResult } from '../core/protocol.js'
-import type { RepositoriesConfigOptions } from './config.js'
 import { loadRepositoriesConfig } from './config.js'
-import { requireCwdTarget } from './discovery.js'
+import { REPOSITORY_SCAN_IGNORED, requireCwdTarget } from './discovery.js'
 import type { WorkspaceFileSystem, WorkspaceFsTarget } from './fs.js'
 import { sameRepoPath } from './fs.js'
 import { inspectVcsCheckout, markersAt } from './vcs-metadata.js'
 
-/** Build, dependency, and cache directories skipped by both hint probes and manual deep scans. */
+/** Build, dependency, and cache directories skipped by hint probes and manual deep scans. */
 export const DEEP_SCAN_IGNORED = new Set([
-  '.git',
-  '.jj',
-  'node_modules',
-  '.pnpm-store',
+  ...REPOSITORY_SCAN_IGNORED,
   '.pnpm-home',
-  'target',
   'dist',
   'build',
-  '.next',
   '.nuxt',
-  '.turbo',
-  '.venv',
   'venv',
-  '__pycache__',
-  '.cache',
   'out',
   'coverage',
 ])
 
-/** Already-known repositories excluded from unlisted scan results. */
 export interface ListedRepositoriesContext {
-  /** Absolute paths of currently discovered repository roots. */
   readonly roots: readonly string[]
-  /** Canonical common store paths (`.git` or `.jj/repo`) of already-listed checkouts. */
   readonly commons?: readonly string[]
 }
 
-/** Optional pre-loaded workspace context to avoid redundant reads during {@link probeUnlistedHint}. */
-export interface ProbeUnlistedHintOptions extends RepositoriesConfigOptions {
+export interface ProbeUnlistedHintOptions {
   readonly rules?: RepositoriesRules
   readonly listedRoots?: readonly string[]
   readonly listedCommons?: readonly string[]
 }
 
+const hasSamePath = (list: readonly string[], candidate: string) => list.some(item => sameRepoPath(item, candidate))
+
+function addUniquePath(list: string[], candidate: string): void {
+  if (!hasSamePath(list, candidate)) list.push(candidate)
+}
+
 /**
- * Ultra-lightweight depth-2 probe checking whether unconfigured, non-hidden,
- * non-ignored depth-1 container directories hold at least one unlisted depth-2
- * repository. Each container short-circuits immediately on its first hit.
+ * Ultra-lightweight depth-2 probe checking whether unconfigured, non-hidden
+ * depth-1 container directories hold at least one unlisted depth-2 repository.
  */
 export async function probeUnlistedHint(
   fs: WorkspaceFileSystem,
@@ -79,8 +63,7 @@ export async function probeUnlistedHint(
   options?: ProbeUnlistedHintOptions,
 ): Promise<UnlistedHint> {
   const cwdTarget = await requireCwdTarget(fs, cwd, signal)
-  const canonicalCwd = fs.processPath(cwdTarget)
-  const rules = options?.rules ?? (await loadRepositoriesConfig(fs, cwdTarget, signal, options)).rules
+  const rules = options?.rules ?? (await loadRepositoriesConfig(fs, cwdTarget, signal)).rules
   const configuredScanDirs = new Set(rules.scanDirectories)
   const configuredRepos = new Set(rules.repositories)
   const listedRoots = options?.listedRoots ?? []
@@ -100,15 +83,11 @@ export async function probeUnlistedHint(
 
   for (const entry of topEntries) {
     if (containersInspected >= UNLISTED_HINT_CONTAINER_MAX || checks >= UNLISTED_HINT_CHECK_MAX) break
-    if (entry.type !== 'directory') continue
-    if (entry.name.startsWith('.') || DEEP_SCAN_IGNORED.has(entry.name)) continue
-    if (configuredScanDirs.has(entry.name)) continue
-    if (!fs.contains(cwdTarget, entry.target)) continue
+    if (entry.type !== 'directory' || entry.name.startsWith('.') || DEEP_SCAN_IGNORED.has(entry.name)) continue
+    if (configuredScanDirs.has(entry.name) || !fs.contains(cwdTarget, entry.target)) continue
 
     const containerPath = fs.processPath(entry.target)
-    if (listedRoots.some(root => sameRepoPath(root, containerPath))) continue
-
-    // If depth-1 itself is a repository, default discovery already covers it.
+    if (hasSamePath(listedRoots, containerPath)) continue
     checks += 1
     if ((await markersAt(fs, containerPath, signal)).length > 0) continue
 
@@ -123,44 +102,30 @@ export async function probeUnlistedHint(
 
     for (const child of children) {
       if (checks >= UNLISTED_HINT_CHECK_MAX) break
-      if (child.type !== 'directory') continue
-      if (child.name.startsWith('.') || DEEP_SCAN_IGNORED.has(child.name)) continue
-      if (!fs.contains(cwdTarget, child.target)) continue
+      if (child.type !== 'directory' || child.name.startsWith('.') || DEEP_SCAN_IGNORED.has(child.name)) continue
+      if (!fs.contains(cwdTarget, child.target) || configuredRepos.has(`${entry.name}/${child.name}`)) continue
 
-      const rel = `${entry.name}/${child.name}`
-      if (configuredRepos.has(rel)) continue
       const childPath = fs.processPath(child.target)
-      if (listedRoots.some(root => sameRepoPath(root, childPath))) continue
-
+      if (hasSamePath(listedRoots, childPath)) continue
       checks += 1
       const available = await markersAt(fs, childPath, signal)
       if (available.length === 0) continue
 
       const checkout = await inspectVcsCheckout(fs, childPath, available, signal)
-      if (checkout.linkedWorktree) continue
-      if (checkout.commonDirs.some(dir => listedCommons.some(known => sameRepoPath(known, dir)))) continue
+      if (checkout.linkedWorktree || checkout.commonDirs.some(dir => hasSamePath(listedCommons, dir))) continue
 
       hintDirs.push(entry.name)
       break
     }
   }
 
-  // Keep deterministic alphabetical order.
   hintDirs.sort((a, b) => a.localeCompare(b))
-  // Unused variable guard for canonicalCwd if needed in future containment refinements.
-  void canonicalCwd
   return { directories: hintDirs }
 }
 
 /**
- * On-demand bounded BFS deep scan for unlisted Git and Jujutsu repositories.
- *
- * - Skips build, dependency, and cache directories ({@link DEEP_SCAN_IGNORED}).
- * - Stops descending into a directory once a child repository root is hit (`depth >= 1`).
- * - Resolves linked Git worktrees and Jujutsu workspaces purely from filesystem
- *   metadata (zero subprocesses) and excludes checkouts sharing a listed store or
- *   whose primary checkout sits outside `cwd`.
- * - Groups multi-repository parent directories for one-click `scanDirectories` setup.
+ * On-demand bounded BFS deep scan for unlisted Git and Jujutsu repositories
+ * (zero subprocesses, prunes child repos, deduplicates worktrees, groups containers).
  */
 export async function scanUnlistedRepositories(
   fs: WorkspaceFileSystem,
@@ -171,25 +136,22 @@ export async function scanUnlistedRepositories(
   const cwdTarget = await requireCwdTarget(fs, cwd, signal)
   const canonicalCwd = fs.processPath(cwdTarget)
 
-  // Collect common dirs for all already-listed roots when the caller didn't precompute them.
   const knownCommons: string[] = [...(listed.commons ?? [])]
   if (listed.commons === undefined) {
     for (const root of listed.roots) {
       const available = await markersAt(fs, root, signal)
       if (available.length === 0) continue
       const meta = await inspectVcsCheckout(fs, root, available, signal)
-      for (const dir of meta.commonDirs) {
-        if (!knownCommons.some(existing => sameRepoPath(existing, dir))) knownCommons.push(dir)
-      }
+      for (const dir of meta.commonDirs) addUniquePath(knownCommons, dir)
     }
   }
 
-  const candidates: Array<{ readonly path: string; readonly availableVcs: string[] }> = []
+  const candidates: Array<{ path: string; availableVcs: string[] }> = []
   let listings = 0
   let truncated = false
-  let level: Array<{ readonly target: WorkspaceFsTarget; readonly depth: number }> = [{ target: cwdTarget, depth: 0 }]
+  let level: Array<{ target: WorkspaceFsTarget; depth: number }> = [{ target: cwdTarget, depth: 0 }]
 
-  while (level.length > 0) {
+  while (level.length > 0 && !truncated) {
     const next: typeof level = []
     for (const { target, depth } of level) {
       if (listings === UNLISTED_SCAN_DIRECTORY_MAX) {
@@ -205,27 +167,20 @@ export async function scanUnlistedRepositories(
         continue
       }
 
-      const path = fs.processPath(target)
       const names = new Set(entries.map(entry => entry.name))
-      const availableVcs: string[] = []
-      if (names.has('.jj')) availableVcs.push('jujutsu')
-      if (names.has('.git')) availableVcs.push('git')
-
+      const availableVcs = [...(names.has('.jj') ? ['jujutsu'] : []), ...(names.has('.git') ? ['git'] : [])]
       if (availableVcs.length > 0 && depth > 0) {
-        candidates.push({ path, availableVcs })
-        // Prune source subtrees of discovered child repositories to avoid wasting budget.
+        candidates.push({ path: fs.processPath(target), availableVcs })
         continue
       }
       if (depth === UNLISTED_SCAN_DEPTH) continue
 
       for (const entry of entries) {
-        if (entry.type !== 'directory' || DEEP_SCAN_IGNORED.has(entry.name) || !fs.contains(cwdTarget, entry.target)) {
-          continue
+        if (entry.type === 'directory' && !DEEP_SCAN_IGNORED.has(entry.name) && fs.contains(cwdTarget, entry.target)) {
+          next.push({ target: entry.target, depth: depth + 1 })
         }
-        next.push({ target: entry.target, depth: depth + 1 })
       }
     }
-    if (truncated) break
     level = next
   }
 
@@ -237,12 +192,10 @@ export async function scanUnlistedRepositories(
       truncated = true
       break
     }
-    if (seenPaths.some(existing => sameRepoPath(existing, candidate.path))) continue
+    if (hasSamePath(seenPaths, candidate.path)) continue
 
     const meta = await inspectVcsCheckout(fs, candidate.path, candidate.availableVcs, signal)
-    if (meta.commonDirs.some(dir => knownCommons.some(known => sameRepoPath(known, dir)))) {
-      continue
-    }
+    if (meta.commonDirs.some(dir => hasSamePath(knownCommons, dir))) continue
 
     let resolvedRoot = candidate.path
     if (meta.linkedWorktree) {
@@ -256,19 +209,15 @@ export async function scanUnlistedRepositories(
       }
       if (!fs.contains(cwdTarget, primaryTarget)) continue
       resolvedRoot = fs.processPath(primaryTarget)
-      if (seenPaths.some(existing => sameRepoPath(existing, resolvedRoot))) continue
+      if (hasSamePath(seenPaths, resolvedRoot)) continue
     }
 
     const rel = validateRelPath(relative(canonicalCwd, resolvedRoot).split(sep).join('/'))
     if (rel === undefined) continue
-
-    for (const dir of meta.commonDirs) {
-      if (!knownCommons.some(existing => sameRepoPath(existing, dir))) knownCommons.push(dir)
-    }
+    for (const dir of meta.commonDirs) addUniquePath(knownCommons, dir)
     seenPaths.push(resolvedRoot)
     roots.push({ path: rel, vcs: candidate.availableVcs[0] })
   }
 
-  const { directories } = groupUnlistedRoots(roots)
-  return { roots, directories, truncated }
+  return { roots, directories: groupUnlistedRoots(roots).directories, truncated }
 }

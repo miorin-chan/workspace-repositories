@@ -6,32 +6,27 @@
 import { lstat, mkdir, open, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve as resolvePath, sep } from 'node:path'
 
-import { abortError, isAbortError } from '../core/errors.js'
+import { abortError } from '../core/errors.js'
 
-/** A resolved filesystem location. */
 export interface WorkspaceFsTarget {
   readonly targetKey: string
   readonly displayPath: string
 }
 
-/** Opaque freshness token of one filesystem entry. */
 export type WorkspaceFsVersion = string
 
-/** Metadata about a resolved target. */
 export interface WorkspaceFsInfo {
   version: WorkspaceFsVersion
   type: 'file' | 'directory' | 'other'
   size?: number
 }
 
-/** Metadata about a path without following its final symbolic link. */
 export interface WorkspaceFsPathInfo {
   version: WorkspaceFsVersion
   type: 'file' | 'directory' | 'symlink' | 'other'
   size?: number
 }
 
-/** One direct child of a listed directory. */
 export interface WorkspaceFsDirEntry {
   name: string
   type: 'file' | 'directory' | 'other'
@@ -40,12 +35,10 @@ export interface WorkspaceFsDirEntry {
   size?: number
 }
 
-/** Freshness guard of one full-file write. */
 export type WorkspaceFsWriteIntent =
   | { kind: 'createIfAbsent' }
   | { kind: 'replaceIfVersion'; version: WorkspaceFsVersion }
 
-/** Containment policy one write executes under. */
 export interface WorkspaceFsWritePolicy {
   mode: 'workspace-write'
   workspaceRoot: string
@@ -73,8 +66,9 @@ export interface WorkspaceFileSystem {
 /** Compare two absolute directory paths, folding separators and case on Windows. */
 export function sameRepoPath(a: string, b: string): boolean {
   const fold = (value: string) => resolvePath(value, '.').replace(/[\\/]+$/u, '')
-  if (process.platform === 'win32') return fold(a).toLowerCase() === fold(b).toLowerCase()
-  return fold(a) === fold(b)
+  return process.platform === 'win32'
+    ? fold(a).toLowerCase() === fold(b).toLowerCase()
+    : fold(a) === fold(b)
 }
 
 /** Whether an absolute path sits strictly below `root` at a path-component boundary. */
@@ -83,22 +77,17 @@ export function isPathWithin(root: string, path: string): boolean {
   return local !== '' && local !== '..' && !local.startsWith(`..${sep}`) && !isAbsolute(local)
 }
 
-/** Convert a native `fs.Stats` entry to a stable version token. */
 function versionOf(info: { ino: number; size: number; mtimeMs: number; ctimeMs: number }): string {
   return `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
 }
 
-function classifyStat(info: { isFile(): boolean; isDirectory(): boolean; isSymbolicLink?(): boolean }, checkLink: boolean): 'file' | 'directory' | 'symlink' | 'other' {
-  if (checkLink && info.isSymbolicLink?.()) return 'symlink'
-  if (info.isFile()) return 'file'
-  if (info.isDirectory()) return 'directory'
-  return 'other'
+function isMissing(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code
+  return code === 'ENOENT' || code === 'ENOTDIR'
 }
 
-function withErrorCode(code: string, message: string): Error & { code: string } {
-  const error = new Error(message) as Error & { code: string }
-  error.code = code
-  return error
+function withCode(code: string, message: string): Error & { code: string } {
+  return Object.assign(new Error(message), { code })
 }
 
 async function resolveLexicalCanonical(path: string): Promise<string> {
@@ -115,62 +104,54 @@ async function resolveLexicalCanonical(path: string): Promise<string> {
 
 /** Standard `node:fs/promises`-backed {@link WorkspaceFileSystem} for standalone Node callers and tests. */
 export function createNodeFileSystem(): WorkspaceFileSystem {
-  const checkSignal = (signal?: AbortSignal) => {
-    if (signal?.aborted) throw abortError()
-  }
+  const check = (signal?: AbortSignal) => { if (signal?.aborted) throw abortError() }
 
   return {
     async resolve(path, opts) {
-      checkSignal(opts?.signal)
+      check(opts?.signal)
       const base = opts?.cwd === undefined ? resolvePath(path) : resolvePath(opts.cwd, path)
       const canonical = await resolveLexicalCanonical(base)
       return { targetKey: canonical, displayPath: canonical }
     },
 
-    processPath(target) {
-      return target.targetKey
-    },
-
-    contains(parent, child) {
-      return sameRepoPath(parent.targetKey, child.targetKey) || isPathWithin(parent.targetKey, child.targetKey)
-    },
+    processPath: target => target.targetKey,
+    contains: (parent, child) => sameRepoPath(parent.targetKey, child.targetKey) || isPathWithin(parent.targetKey, child.targetKey),
 
     async stat(target, signal) {
-      checkSignal(signal)
+      check(signal)
       try {
         const info = await stat(target.targetKey)
-        const type = classifyStat(info, false)
-        return { version: versionOf(info), type: type === 'symlink' ? 'other' : type, size: info.size }
+        const type = info.isFile() ? 'file' : info.isDirectory() ? 'directory' : 'other'
+        return { version: versionOf(info), type, size: info.size }
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined
-        if (isAbortError(error)) throw error
+        if (isMissing(error)) return undefined
         throw error
       }
     },
 
     async lstat(path, opts, signal) {
-      checkSignal(signal)
+      check(signal)
       const full = opts?.cwd === undefined ? resolvePath(path) : resolvePath(opts.cwd, path)
       try {
         const info = await lstat(full)
-        return { version: versionOf(info), type: classifyStat(info, true), size: info.size }
+        const type = info.isSymbolicLink() ? 'symlink' : info.isFile() ? 'file' : info.isDirectory() ? 'directory' : 'other'
+        return { version: versionOf(info), type, size: info.size }
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined
-        if (isAbortError(error)) throw error
+        if (isMissing(error)) return undefined
         throw error
       }
     },
 
     async readBytes(target, signal, maxBytes) {
-      checkSignal(signal)
+      check(signal)
       const handle = await open(target.targetKey, 'r')
       try {
         const info = await handle.stat()
-        if (info.size > maxBytes) throw withErrorCode('FS_TOO_LARGE', 'File exceeds maximum read size.')
+        if (info.size > maxBytes) throw withCode('FS_TOO_LARGE', 'File exceeds maximum read size.')
         const buffer = Buffer.allocUnsafe(info.size)
         let offset = 0
         while (offset < info.size) {
-          checkSignal(signal)
+          check(signal)
           const { bytesRead } = await handle.read(buffer, offset, info.size - offset, offset)
           if (bytesRead === 0) break
           offset += bytesRead
@@ -182,53 +163,41 @@ export function createNodeFileSystem(): WorkspaceFileSystem {
     },
 
     async listDir(target, signal) {
-      checkSignal(signal)
-      const raw = await readdir(target.targetKey, { withFileTypes: true })
+      check(signal)
       const entries: WorkspaceFsDirEntry[] = []
-      for (const entry of raw) {
-        checkSignal(signal)
-        const childPath = resolvePath(target.targetKey, entry.name)
-        let type: 'file' | 'directory' | 'other' = 'other'
-        let canonical = childPath
-        if (entry.isDirectory()) {
-          type = 'directory'
-        } else if (entry.isFile()) {
-          type = 'file'
-        } else if (entry.isSymbolicLink()) {
+      for (const entry of await readdir(target.targetKey, { withFileTypes: true })) {
+        check(signal)
+        let canonical = resolvePath(target.targetKey, entry.name)
+        let type: 'file' | 'directory' | 'other' = entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : 'other'
+        if (entry.isSymbolicLink()) {
           try {
-            canonical = await realpath(childPath)
+            canonical = await realpath(canonical)
             const info = await stat(canonical)
             type = info.isDirectory() ? 'directory' : info.isFile() ? 'file' : 'other'
           } catch {
             type = 'other'
           }
         }
-        entries.push({
-          name: entry.name,
-          type,
-          target: { targetKey: canonical, displayPath: canonical },
-        })
+        entries.push({ name: entry.name, type, target: { targetKey: canonical, displayPath: canonical } })
       }
       return entries
     },
 
     async writeText(target, content, expected, signal, policy) {
-      checkSignal(signal)
+      check(signal)
       const rootCanonical = await resolveLexicalCanonical(policy.workspaceRoot)
       const targetPath = target.targetKey
       if (!sameRepoPath(rootCanonical, targetPath) && !isPathWithin(rootCanonical, targetPath)) {
-        throw withErrorCode('FS_OUTSIDE_WORKSPACE', 'Write target escapes workspace root.')
+        throw withCode('FS_OUTSIDE_WORKSPACE', 'Write target escapes workspace root.')
       }
-
       const existing = await this.stat(target, signal)
       if (expected?.kind === 'createIfAbsent' && existing !== undefined) {
-        throw withErrorCode('FS_ALREADY_EXISTS', 'Target already exists.')
+        throw withCode('FS_ALREADY_EXISTS', 'Target already exists.')
       }
       if (expected?.kind === 'replaceIfVersion') {
-        if (existing === undefined) throw withErrorCode('FS_NOT_OBSERVED', 'Target no longer exists.')
-        if (existing.version !== expected.version) throw withErrorCode('FS_STALE_VERSION', 'Target version changed.')
+        if (existing === undefined) throw withCode('FS_NOT_OBSERVED', 'Target no longer exists.')
+        if (existing.version !== expected.version) throw withCode('FS_STALE_VERSION', 'Target version changed.')
       }
-
       await mkdir(dirname(targetPath), { recursive: true })
       await writeFile(targetPath, content, { encoding: 'utf8', flag: expected?.kind === 'createIfAbsent' ? 'wx' : 'w' })
     },

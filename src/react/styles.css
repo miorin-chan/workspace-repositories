@@ -36,6 +36,9 @@
   font-family: var(--ws-repo-font-family, inherit);
 }
 
+/* A `display` rule below would otherwise keep a collapsed list on screen. */
+.ws-repo-dialog [hidden] { display: none; }
+
 /* Only the body gives up height in a short panel. Any other scroll area would shrink into a sliver that scrolls a few pixels. */
 .ws-repo-dialog > :not(.ws-repo-body) { flex: none; }
 
@@ -167,7 +170,8 @@
 }
 .ws-repo-unavailable { color: var(--ws-repo-alias-state-warn-primary, #9a6700); }
 
-.ws-repo-disclosure { width: 100%; justify-content: space-between; padding-inline: 8px; }
+/* `dialog + button` outranks both the host button's own class and the fallback button, which set the same properties. */
+.ws-repo-dialog button.ws-repo-disclosure { width: 100%; justify-content: space-between; padding-inline: 8px; }
 .ws-repo-discovered .ws-repo-truncated { margin: 4px 8px 6px; }
 .ws-repo-discovered ul,
 .ws-repo-preview ul { margin-top: 6px; }
@@ -200,7 +204,7 @@
   border-top: 0.5px solid var(--ws-repo-alias-border-l1, rgba(128, 128, 128, 0.2));
 }
 .ws-repo-scan { margin-right: auto; }
-.ws-repo-button-icon { min-width: 28px; padding-inline: 6px; }
+.ws-repo-dialog button.ws-repo-button-icon { min-width: 28px; padding-inline: 6px; }
 
 .ws-repo-dialog-select { position: relative; display: inline-flex; align-items: center; width: 100%; }
 .ws-repo-backend { flex: 0 0 auto; }

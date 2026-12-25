@@ -391,6 +391,15 @@ test('the dialog keeps its two scroll areas from showing needless scrollbars', (
   assert.match(declarations('.ws-repo-dialog > :not(.ws-repo-body)'), /flex:\s*none/u)
 })
 
+test('dialog button classes outrank the host button, and hidden content stays hidden', () => {
+  const css = workspaceRepositoriesStyles('--dsw')
+  // One class ties with the host button's own class, and the host stylesheet loads later.
+  assert.match(css, /\.ws-repo-dialog button\.ws-repo-disclosure \{[^}]*justify-content:\s*space-between/u)
+  assert.match(css, /\.ws-repo-dialog button\.ws-repo-button-icon \{[^}]*padding-inline:\s*6px/u)
+  // `.ws-repo-section ul` sets `display`, which beats the browser's own rule for `hidden`.
+  assert.match(css, /\.ws-repo-dialog \[hidden\] \{\s*display:\s*none/u)
+})
+
 test('every text field carries the shared frame class, host-provided or fallback', t => {
   t.after(() => provideWorkspaceRepositoryPrimitives(null))
   const { render } = Input as unknown as { render: (props: object, ref: null) => { props: { className: string } } }

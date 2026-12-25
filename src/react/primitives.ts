@@ -69,13 +69,14 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   { className, ...rest },
   ref,
 ) {
+  const frame = className ? `ws-repo-input ${className}` : 'ws-repo-input'
   if (isComponent(provided?.Input)) {
     const Comp = provided!.Input as ForwardRefExoticComponent<InputHTMLAttributes<HTMLInputElement> & RefAttributes<HTMLInputElement>>
-    return h(Comp, { ref, className, ...rest })
+    return h(Comp, { ref, className: frame, ...rest })
   }
   return h(
     'span',
-    { 'data-ws-repo-fallback': '', className: className ? `ws-repo-input-fallback ${className}` : 'ws-repo-input-fallback' },
+    { 'data-ws-repo-fallback': '', className: `ws-repo-input-fallback ${frame}` },
     h('input', { ref, ...rest }),
   )
 })

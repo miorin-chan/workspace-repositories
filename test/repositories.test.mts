@@ -26,7 +26,8 @@ import {
   saveRepositoriesConfig,
   scanUnlistedRepositories,
 } from '../dist/node/index.js'
-import { workspaceRepositoriesStyles } from '../dist/react/index.js'
+import { provideWorkspaceRepositoryPrimitives, workspaceRepositoriesStyles } from '../dist/react/index.js'
+import { Input } from '../dist/react/primitives.js'
 
 const fs = createNodeFileSystem()
 
@@ -385,7 +386,17 @@ test('the dialog keeps its two scroll areas from showing needless scrollbars', (
   const declarations = (selector: string) =>
     [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].filter(([, rule]) => rule.replace(/\/\*.*?\*\//gsu, '').trim() === selector).map(([, , body]) => body).join('')
   // A content-box host input frame at full width pushes the body into sideways scrolling.
-  assert.match(declarations('.ws-repo-path-input'), /box-sizing:\s*border-box/u)
-  // Shrinkable results lose a few pixels to the body in a short panel and scroll by just those.
-  assert.match(declarations('.ws-repo-scan-results'), /flex:\s*none/u)
+  assert.match(declarations('.ws-repo-input'), /box-sizing:\s*border-box/u)
+  // A shrinkable area beside the body loses a few pixels in a short panel and scrolls by just those.
+  assert.match(declarations('.ws-repo-dialog > :not(.ws-repo-body)'), /flex:\s*none/u)
+})
+
+test('every text field carries the shared frame class, host-provided or fallback', t => {
+  t.after(() => provideWorkspaceRepositoryPrimitives(null))
+  const { render } = Input as unknown as { render: (props: object, ref: null) => { props: { className: string } } }
+  const classes = () => render({ className: 'own' }, null).props.className.split(' ')
+  provideWorkspaceRepositoryPrimitives(null)
+  assert.deepEqual(classes(), ['ws-repo-input-fallback', 'ws-repo-input', 'own'])
+  provideWorkspaceRepositoryPrimitives({ Input: () => null })
+  assert.deepEqual(classes(), ['ws-repo-input', 'own'])
 })

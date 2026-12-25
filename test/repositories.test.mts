@@ -379,3 +379,13 @@ test('workspaceRepositoriesStyles rewrites token prefix cleanly', () => {
   assert.ok(css.includes('--dsw-alias-bg-layer-2'))
   assert.ok(!css.includes('--ws-repo-'))
 })
+
+test('the dialog keeps its two scroll areas from showing needless scrollbars', () => {
+  const css = workspaceRepositoriesStyles('--dsw')
+  const declarations = (selector: string) =>
+    [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].filter(([, rule]) => rule.replace(/\/\*.*?\*\//gsu, '').trim() === selector).map(([, , body]) => body).join('')
+  // A content-box host input frame at full width pushes the body into sideways scrolling.
+  assert.match(declarations('.ws-repo-path-input'), /box-sizing:\s*border-box/u)
+  // Shrinkable results lose a few pixels to the body in a short panel and scroll by just those.
+  assert.match(declarations('.ws-repo-scan-results'), /flex:\s*none/u)
+})

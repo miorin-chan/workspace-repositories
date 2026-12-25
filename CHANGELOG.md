@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fix needless scrollbars in `<RepositoryConfigDialog>`:
+  the path field no longer makes the body scroll sideways inside hosts whose input frame has padding,
+  and scan results keep their full height in a short panel instead of shrinking into a sliver that scrolls a few pixels.
+
 ## 0.1.0
 
 - Initial extraction of shared workspace repository discovery, `.dsh/repositories.json` configuration,

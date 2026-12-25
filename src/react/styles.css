@@ -98,7 +98,8 @@
 }
 
 .ws-repo-kind-switch { margin: 0 0 10px; }
-.ws-repo-path-input { width: 100%; margin-bottom: 8px; }
+/* The host's input frame adds padding and a border; keep both inside the full width so the body never scrolls sideways. */
+.ws-repo-path-input { box-sizing: border-box; width: 100%; margin-bottom: 8px; }
 .ws-repo-limit { display: flex; flex-direction: column; }
 .ws-repo-limit .ws-repo-hint { margin: 6px 0 0; }
 
@@ -166,7 +167,9 @@
 .ws-repo-preview ul { margin-top: 6px; }
 .ws-repo-preview ul { max-height: 8rem; overflow-y: auto; }
 
+/* Only the body gives up height in a short panel; the results scroll only past their own limit. */
 .ws-repo-scan-results {
+  flex: none;
   max-height: min(14rem, 28vh);
   overflow-y: auto;
   overscroll-behavior: contain;

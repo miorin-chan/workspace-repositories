@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - Fix needless scrollbars in `<RepositoryConfigDialog>`:
   the path field no longer makes the body scroll sideways inside hosts whose input frame has padding,

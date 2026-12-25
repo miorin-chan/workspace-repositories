@@ -1,6 +1,6 @@
 {
   "name": "@miorin/workspace-repositories",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "type": "module",
   "description": "Shared workspace repository discovery, .dsh/repositories.json config management, and React configuration dialog for Git and Jujutsu.",

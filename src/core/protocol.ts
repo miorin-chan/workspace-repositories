@@ -7,7 +7,7 @@ import { parentRelPath } from './paths.js'
 /** Supported version control backends. */
 export type VcsBackendId = 'git' | 'jujutsu'
 
-/** Markers discovery tests in precedence order (colocated Jujutsu wins by default). */
+/** Discovery order. A colocated checkout always uses Jujutsu. */
 export const VCS_MARKERS: readonly { readonly vcs: VcsBackendId; readonly marker: string }[] = Object.freeze([
   Object.freeze({ vcs: 'jujutsu', marker: '.jj' }),
   Object.freeze({ vcs: 'git', marker: '.git' }),
@@ -25,25 +25,11 @@ export interface ConfigPathEntry {
   available: boolean
 }
 
-/** One per-repository backend preference stored in `.dsh/repositories.json`. */
-export interface BackendPreference {
-  path: string
-  vcs: VcsBackendId
-}
-
-/** One configured backend preference with live marker availability. */
-export interface ConfigBackendEntry {
-  path: string
-  vcs: string
-  available: boolean
-}
-
 /** Discovery rules persisted in `<workspace>/.dsh/repositories.json`. */
 export interface RepositoriesRules {
   scanDirectories: readonly string[]
   repositories: readonly string[]
   repositoryLimit: RepositoryLimit
-  backends: readonly BackendPreference[]
 }
 
 /** Described `.dsh/repositories.json` state returned to configuration editors. */
@@ -51,7 +37,8 @@ export interface RepositoriesConfigDescription {
   scanDirectories: ConfigPathEntry[]
   repositories: ConfigPathEntry[]
   repositoryLimit: RepositoryLimit
-  backends: ConfigBackendEntry[]
+  /** Present only until legacy tool preferences have been explicitly removed. */
+  migration?: { gitPaths: string[] }
   revision: string
   error?: string
 }
@@ -61,7 +48,7 @@ export interface SaveRepositoriesPayload {
   scanDirectories: string[]
   repositories: string[]
   repositoryLimit: RepositoryLimit
-  backends: Array<{ path: string; vcs: string }>
+  migrate?: true
 }
 
 /** One repository discovered inside or enclosing the workspace directory. */
@@ -70,10 +57,12 @@ export interface DiscoveredWorkspaceRepository {
   name: string
   /** Whether this is the nearest repository enclosing the workspace directory. */
   enclosing: boolean
-  /** Selected backend id after applying `backends` preference or marker precedence. */
+  /** First marker in VCS_MARKERS order. */
   vcs: string | undefined
   /** Every backend whose marker is present, in precedence order. */
   availableVcs: string[]
+  /** Previously configured as Git. Defer automatic snapshots until migration. */
+  pendingGitMigration?: true
   /** Discovery sources that produced this repository. */
   sources: RepositorySource[]
   /** True when filesystem metadata identifies a linked Git worktree or linked Jujutsu workspace. */

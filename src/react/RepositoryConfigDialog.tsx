@@ -7,7 +7,7 @@ import type { KeyboardEvent, PointerEvent, ReactNode, SelectHTMLAttributes } fro
 
 import { DIRECTORY_CHECK_MAX, parseRepositoryLimit, REPOSITORY_CONFIG_PATH_MAX, REPOSITORY_LIMIT_DEFAULT } from '../core/limits.js'
 import type { DiscoveryTruncation, RepositoryLimit } from '../core/limits.js'
-import { isDirectChildOfRelDir, repositoryKey } from '../core/paths.js'
+import { isDirectChildOfRelDir } from '../core/paths.js'
 import { groupUnlistedRoots } from '../core/protocol.js'
 import type {
   ConfigPathEntry,
@@ -41,7 +41,6 @@ export interface DialogApiFailure {
 export interface DialogRepositoryInfo {
   readonly path: string
   readonly name: string
-  readonly availableVcs?: readonly string[]
   readonly sources?: readonly RepositorySource[]
 }
 
@@ -57,8 +56,6 @@ export interface RepositoryConfigDialogProps {
   cwd: string | null | undefined
   repositories: readonly DialogRepositoryInfo[]
   truncation: DiscoveryTruncation | null
-  /** Show per-repository Git/Jujutsu backend selector on colocated repos (default `false`). */
-  showBackendChoice?: boolean
   /** Optional host-specific extra controls rendered inside the dialog body. */
   renderExtra?: (disabled: boolean) => ReactNode
   /** Whether host-managed extra controls currently hold unsaved edits. */
@@ -74,17 +71,11 @@ interface ConfigDraft {
   scanDirectories: ConfigPathEntry[]
   repositories: ConfigPathEntry[]
   repositoryLimit: RepositoryLimit
-  backends: Array<{ path: string; vcs: string }>
 }
 
 const failureOf = (error: unknown): DialogApiFailure => (typeof error === 'object' && error !== null ? error as DialogApiFailure : {})
 const sameEntries = (a: readonly ConfigPathEntry[], b: readonly ConfigPathEntry[]) =>
   a.length === b.length && a.every((entry, i) => entry.path === b[i].path)
-const sameBackends = (a: ReadonlyArray<{ path: string; vcs: string }>, b: ReadonlyArray<{ path: string; vcs: string }>) => {
-  if (a.length !== b.length) return false
-  const byPath = new Map(b.map(entry => [entry.path, entry.vcs]))
-  return a.every(entry => byPath.get(entry.path) === entry.vcs)
-}
 
 const PlusIcon = () => (
   <svg className="ws-repo-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -151,15 +142,11 @@ function ConfigEntries({
 }
 
 function RepositorySources({
-  cwd, repositories, truncation, backends, showBackendChoice, disabled, onChange, t, locale,
+  cwd, repositories, truncation, t, locale,
 }: {
   cwd: string | null | undefined
   repositories: readonly DialogRepositoryInfo[]
   truncation: DiscoveryTruncation | null
-  backends: ReadonlyArray<{ path: string; vcs: string }>
-  showBackendChoice: boolean
-  disabled: boolean
-  onChange: (path: string, vcs: string) => void
   t: WorkspaceRepoTranslate
   locale?: string
 }) {
@@ -167,7 +154,6 @@ function RepositorySources({
   if (repositories.length === 0) return null
   const root = cwd?.replaceAll('\\', '/').replace(/\/+$/u, '')
   const count = `${formatCount(repositories.length, locale)}${truncation === null ? '' : '+'}`
-  const vcsLabels: Record<string, string> = { git: t('repositoryConfig.vcsGit'), jujutsu: t('repositoryConfig.vcsJujutsu') }
   return (
     <section className="ws-repo-section ws-repo-discovered">
       <Button variant="ghost" size="sm" className="ws-repo-disclosure" aria-expanded={expanded} aria-controls="ws-repo-sources" onClick={() => setExpanded(v => !v)}>
@@ -180,9 +166,6 @@ function RepositorySources({
           const path = repository.path.replaceAll('\\', '/')
           const relativePath = root !== undefined && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : repository.path
           const sources = repository.sources ?? [{ kind: 'default' as const }]
-          const available = Array.isArray(repository.availableVcs) ? repository.availableVcs : []
-          const repoKey = typeof cwd === 'string' ? repositoryKey(cwd, repository.path) : null
-          const storedVcs = repoKey === null ? null : (backends.find(e => e.path === repoKey)?.vcs ?? null)
           return (
             <Tooltip key={repository.path} label={repository.path} side="top" delayMs={350} maxWidth={420}>
               <li>
@@ -197,21 +180,6 @@ function RepositorySources({
                     </small>
                   ))}
                 </div>
-                {showBackendChoice && repoKey !== null && available.length >= 2 && (
-                  <label className="ws-repo-backend">
-                    <span className="ws-repo-sr-only">{t('repositoryConfig.backend')}</span>
-                    <DialogSelect
-                      className="ws-repo-backend-select"
-                      disabled={disabled}
-                      value={storedVcs !== null && available.includes(storedVcs) ? storedVcs : 'auto'}
-                      aria-label={t('repositoryConfig.backendLabel', { path: repoKey })}
-                      onChange={event => { onChange(repoKey, event.target.value) }}
-                    >
-                      <option value="auto">{t('repositoryConfig.vcsAuto')}</option>
-                      {available.map(id => <option key={id} value={id}>{vcsLabels[id] ?? id}</option>)}
-                    </DialogSelect>
-                  </label>
-                )}
               </li>
             </Tooltip>
           )
@@ -227,7 +195,6 @@ export function RepositoryConfigDialog({
   cwd,
   repositories,
   truncation,
-  showBackendChoice = false,
   renderExtra,
   extraChanged = false,
   onCancel,
@@ -252,6 +219,7 @@ export function RepositoryConfigDialog({
 
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [config, setConfig] = useState<RepositoriesConfigDescription | null>(null)
+  const [migrate, setMigrate] = useState(false)
   const [draft, setDraft] = useState<ConfigDraft | null>(null)
   const [loadError, setLoadError] = useState<DialogApiFailure | null>(null)
   const [saveError, setSaveError] = useState<DialogApiFailure | null>(null)
@@ -281,11 +249,11 @@ export function RepositoryConfigDialog({
     api.getConfig(controller.signal).then(result => {
       if (controller.signal.aborted) return
       setConfig(result)
+      setMigrate(false)
       setDraft({
         scanDirectories: result.scanDirectories,
         repositories: result.repositories,
         repositoryLimit: parseRepositoryLimit(result.repositoryLimit) ?? REPOSITORY_LIMIT_DEFAULT,
-        backends: Array.isArray(result.backends) ? result.backends.map(({ path: p, vcs }) => ({ path: p, vcs })) : [],
       })
     }).catch(error => {
       if (!controller.signal.aborted) setLoadError(failureOf(error))
@@ -308,7 +276,6 @@ export function RepositoryConfigDialog({
     !sameEntries(draft.scanDirectories, config.scanDirectories)
     || !sameEntries(draft.repositories, config.repositories)
     || draft.repositoryLimit !== savedLimit
-    || !sameBackends(draft.backends, config.backends ?? [])
   ))
 
   const limitChoices = [...new Set([...LIMIT_CHOICES, savedLimit])]
@@ -322,7 +289,7 @@ export function RepositoryConfigDialog({
   const canPreview = editing && relativePath !== '' && !duplicate && !previewing
   const ruleLimitReached = (draft?.[property].length ?? 0) >= REPOSITORY_CONFIG_PATH_MAX
   const canAdd = editing && !duplicate && !ruleLimitReached && preview !== null && (kind === 'directory' || preview.repositories.length === 1)
-  const canSave = editing && changed
+  const canSave = editing && (config?.migration ? migrate : changed)
 
   const isCovered = (repoPath: string) => draft !== null && (
     draft.repositories.some(entry => entry.path === repoPath)
@@ -466,17 +433,6 @@ export function RepositoryConfigDialog({
     if (limit !== undefined) setDraft(prev => (prev === null ? prev : { ...prev, repositoryLimit: limit }))
   }
 
-  const setBackend = (backendPath: string, vcs: string) => {
-    setDraft(prev => prev === null ? prev : {
-      ...prev,
-      backends: vcs === 'auto'
-        ? prev.backends.filter(e => e.path !== backendPath)
-        : prev.backends.some(e => e.path === backendPath)
-          ? prev.backends.map(e => (e.path === backendPath ? { path: backendPath, vcs } : e))
-          : [...prev.backends, { path: backendPath, vcs }],
-    })
-  }
-
   const save = async () => {
     if (!canSave || savingRef.current || config === null || draft === null || lifetime.current === null) return
     const controller = lifetime.current
@@ -491,7 +447,7 @@ export function RepositoryConfigDialog({
         scanDirectories: draft.scanDirectories.map(entry => entry.path),
         repositories: draft.repositories.map(entry => entry.path),
         repositoryLimit: draft.repositoryLimit,
-        backends: draft.backends.map(({ path: p, vcs }) => ({ path: p, vcs })),
+        ...(migrate && { migrate: true as const }),
       })
       if (controller.signal.aborted) return
       if (result.error) { setSaveError({ code: result.error }); return }
@@ -563,6 +519,24 @@ export function RepositoryConfigDialog({
 
           {draft !== null && configError === null && (
             <>
+              {config?.migration && (
+                <section className="ws-repo-section ws-repo-migration">
+                  <p>{defaultT('repositoryConfig.migration')}</p>
+                  {config.migration.gitPaths.length > 0 && (
+                    <>
+                      <p>{defaultT('repositoryConfig.migrationGit')}</p>
+                      <ul>{config.migration.gitPaths.map(path => (
+                        <li key={path}><code><bdi>{path}</bdi></code></li>
+                      ))}</ul>
+                    </>
+                  )}
+                  <label>
+                    <input type="checkbox" data-migrate="" checked={migrate} disabled={!editing}
+                      onChange={event => setMigrate(event.target.checked)} />
+                    {defaultT('repositoryConfig.migrationConfirm')}
+                  </label>
+                </section>
+              )}
               {draft.scanDirectories.length === 0 && draft.repositories.length === 0 && (
                 <p className="ws-repo-empty">{t('repositoryConfig.none')}</p>
               )}
@@ -655,10 +629,6 @@ export function RepositoryConfigDialog({
             cwd={cwd}
             repositories={repositories}
             truncation={truncation}
-            backends={draft?.backends ?? []}
-            showBackendChoice={showBackendChoice}
-            disabled={!editing}
-            onChange={setBackend}
             t={t}
             locale={locale}
           />

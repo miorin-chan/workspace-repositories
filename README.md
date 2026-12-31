@@ -15,6 +15,16 @@ and shared React configuration dialog for Git and Jujutsu repositories.
 - `@miorin/workspace-repositories/react` — pluggable `<RepositoryConfigDialog>`, stylesheet helper,
   primitives adapter, and 8-locale dictionaries.
 
+## Integrating repository settings
+
+Use `vcs` for commands and `availableVcs` to detect when a read-only Git view is possible.
+Defer automatic snapshots for each repository marked `pendingGitMigration`.
+
+Pass the `describeRepositoriesConfig` response to the dialog, including `migration` when present.
+Forward the revision and the dialog payload to `saveRepositoriesConfig`.
+Only send `migrate: true` after explicit confirmation, even when `migration.gitPaths` is empty.
+Reload discovery after saving.
+
 ## Development
 
 ```sh

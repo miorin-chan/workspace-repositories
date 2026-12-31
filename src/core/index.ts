@@ -14,8 +14,6 @@ export type { DiscoveryTruncation, RepositoryLimit } from './limits.js'
 export { repositoryName, validateRelPath, validateRepoPath } from './paths.js'
 export { groupUnlistedRoots, VCS_MARKERS } from './protocol.js'
 export type {
-  BackendPreference,
-  ConfigBackendEntry,
   ConfigPathEntry,
   DiscoveredWorkspaceRepository,
   PreviewRepository,

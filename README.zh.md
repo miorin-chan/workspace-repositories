@@ -12,6 +12,16 @@
   纯 FS worktree 识别、极轻量深度 2 提示探针与按容器聚合的手动深扫。
 - `@miorin/workspace-repositories/react`：可插拔 `<RepositoryConfigDialog>`、样式表工具、原语适配与八语词条。
 
+## 接入仓库设置
+
+用 `vcs` 决定命令工具，用 `availableVcs` 判断能否提供只读 Git 视图。
+对标有 `pendingGitMigration` 的仓库暂停自动记录。
+
+将 `describeRepositoriesConfig` 的结果交给弹窗，保留其中的 `migration`。
+将版本号和弹窗提交的规则传给 `saveRepositoriesConfig`。
+用户明确确认后才发送 `migrate: true`，即使 `migration.gitPaths` 为空也需要确认。
+保存后重新发现仓库。
+
 ## 开发与校验
 
 ```sh

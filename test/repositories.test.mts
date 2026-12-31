@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -19,6 +19,7 @@ import {
   createNodeFileSystem,
   describeRepositoriesConfig,
   discoverWorkspaceRepositories,
+  findEnclosingRepository,
   inspectVcsCheckout,
   previewRepositoryRule,
   probeUnlistedHint,
@@ -155,7 +156,61 @@ test('pure-FS checkout inspection distinguishes primary repos, submodules, and l
   assert.equal(wtJjMeta.primaryRoot, mainJj)
 })
 
-test('repositories.json save/load enforces validation, symlink containment, conflict detection, and colocated backends', async t => {
+test('legacy Git preferences gate migration without changing the tool or writing on read', async t => {
+  const cwd = tempWorkspace(t)
+  const nested = join(cwd, 'group', 'nested')
+  const git = join(cwd, 'git')
+  for (const dir of [cwd, nested, git]) makeGitRepo(dir)
+  for (const dir of [cwd, nested]) makeJjRepo(dir)
+  mkdirSync(join(cwd, '.dsh'))
+  const config = join(cwd, '.dsh', 'repositories.json')
+  const rules = { scanDirectories: ['group'], repositories: ['git'], repositoryLimit: 12 }
+  const legacy = JSON.stringify({ ...rules, backends: ['.', 'group/nested', 'git'].map(path => ({ path, vcs: 'git' })) })
+  writeFileSync(config, legacy)
+  const old = await describeRepositoriesConfig(fs, cwd)
+  assert.deepEqual(old.migration, { gitPaths: ['.', 'group/nested'] })
+  assert.equal((await findEnclosingRepository(fs, cwd))?.vcs, 'jujutsu')
+  assert.equal((await resolveWorkspaceRepository(fs, cwd, nested))?.vcs, 'jujutsu')
+  assert.equal((await previewRepositoryRule(fs, cwd, 'repository', 'group/nested')).repositories[0].vcs, 'jujutsu')
+  const listing = await discoverWorkspaceRepositories(fs, cwd)
+  assert.deepEqual(listing.repositories.map(r => [r.path, r.vcs, r.pendingGitMigration]), [
+    [cwd, 'jujutsu', true], [git, 'git', undefined], [nested, 'jujutsu', true],
+  ])
+  const save = { ...rules, revision: old.revision }
+  for (const migrate of [undefined, false, 'true', 1]) {
+    await assert.rejects(saveRepositoriesConfig(fs, cwd, null, { ...save, migrate }), { code: 'repository-config-invalid' })
+  }
+  assert.equal(readFileSync(config, 'utf8'), legacy)
+  const stalePayload = { ...save, migrate: true, backends: [] }
+  await assert.rejects(saveRepositoriesConfig(fs, cwd, null, stalePayload), { code: 'repository-config-invalid' })
+  const updated = await saveRepositoriesConfig(fs, cwd, null, { ...save, migrate: true })
+  assert.equal(updated.migration, undefined)
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')), rules)
+  assert.ok((await discoverWorkspaceRepositories(fs, cwd)).repositories.every(r => !r.pendingGitMigration))
+  await assert.rejects(saveRepositoriesConfig(fs, cwd, null, { ...save, migrate: true }), { code: 'repository-config-conflict' })
+})
+
+test('legacy fields remain strict and can be removed even without a Git override', async t => {
+  const cwd = tempWorkspace(t)
+  mkdirSync(join(cwd, '.dsh'))
+  const file = join(cwd, '.dsh', 'repositories.json')
+  const jj = { path: '.', vcs: 'jujutsu' }
+  for (const backends of [null, {}, [jj, jj], [{ ...jj, path: '../escape' }], [{ ...jj, vcs: 'bad' }], [{ ...jj, x: 1 }]]) {
+    writeFileSync(file, JSON.stringify({ backends }))
+    assert.equal((await describeRepositoriesConfig(fs, cwd)).error, 'repository-config-invalid')
+  }
+  for (const backends of [[], [jj]]) {
+    writeFileSync(file, JSON.stringify({ backends }))
+    const old = await describeRepositoriesConfig(fs, cwd)
+    assert.deepEqual(old.migration, { gitPaths: [] })
+    const updated = await saveRepositoriesConfig(fs, cwd, null, {
+      revision: old.revision, scanDirectories: [], repositories: [], repositoryLimit: old.repositoryLimit, migrate: true,
+    })
+    assert.equal(updated.migration, undefined)
+  }
+})
+
+test('repositories.json save/load enforces validation, symlink containment and conflict detection', async t => {
   const scratch = tempWorkspace(t)
   const cwd = join(scratch, 'ws')
   const outside = join(scratch, 'outside')
@@ -187,11 +242,9 @@ test('repositories.json save/load enforces validation, symlink containment, conf
     scanDirectories: ['plugins'],
     repositories: [],
     repositoryLimit: 'unlimited',
-    backends: [{ path: '.', vcs: 'git' }],
   })
   assert.notEqual(saved.revision, 'absent')
   assert.equal(saved.repositoryLimit, 'unlimited')
-  assert.deepEqual(saved.backends, [{ path: '.', vcs: 'git', available: true }])
 
   // Stale revision is rejected.
   await assert.rejects(
@@ -200,7 +253,6 @@ test('repositories.json save/load enforces validation, symlink containment, conf
       scanDirectories: [],
       repositories: [],
       repositoryLimit: REPOSITORY_LIMIT_DEFAULT,
-      backends: [],
     }),
     (err: { code?: string }) => err.code === 'repository-config-conflict',
   )
@@ -245,6 +297,7 @@ test('probeUnlistedHint stays depth-2 lightweight and scanUnlistedRepositories g
 
   // Standalone deep repo
   makeJjRepo(join(cwd, 'misc', 'deep', 'solo'))
+  makeGitRepo(join(cwd, 'misc', 'deep', 'solo'))
 
   const listedBefore = await discoverWorkspaceRepositories(fs, cwd)
   const hintBefore = await probeUnlistedHint(fs, cwd, undefined, {
@@ -270,7 +323,6 @@ test('probeUnlistedHint stays depth-2 lightweight and scanUnlistedRepositories g
     scanDirectories: ['plugins', 'packages'],
     repositories: [],
     repositoryLimit: REPOSITORY_LIMIT_DEFAULT,
-    backends: [],
   })
   const listedAfter = await discoverWorkspaceRepositories(fs, cwd)
   const hintAfter = await probeUnlistedHint(fs, cwd, undefined, {
@@ -315,7 +367,6 @@ test('per-directory automatic fan-out caps short-circuit huge folders without st
     scanDirectories: ['explicit-group'],
     repositories: ['r0'],
     repositoryLimit: REPOSITORY_LIMIT_DEFAULT,
-    backends: [],
   })
   const explicit = await discoverWorkspaceRepositories(fs, cwd)
   assert.equal(explicit.truncation, 'directory-limit')

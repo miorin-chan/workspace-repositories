@@ -14,12 +14,11 @@ import {
 } from '../core/limits.js'
 import type { RepositoryLimit } from '../core/limits.js'
 import { validateRelPath, validateRepoPath } from '../core/paths.js'
-import type { BackendPreference, RepositoriesRules, VcsBackendId } from '../core/protocol.js'
+import type { RepositoriesRules } from '../core/protocol.js'
 import type { WorkspaceFileSystem, WorkspaceFsTarget, WorkspaceFsVersion, WorkspaceFsWriteIntent } from './fs.js'
 import { sameRepoPath } from './fs.js'
 
 const MAX_BYTES = 64 * 1024
-const BACKENDS = new Set<VcsBackendId>(['git', 'jujutsu'])
 const CONFIG_INVALID = 'repository-config-invalid'
 const CONFLICT_CODES = new Set(['FS_STALE_VERSION', 'FS_NOT_OBSERVED', 'FS_ALREADY_EXISTS'])
 
@@ -30,7 +29,6 @@ export const DEFAULT_REPOSITORIES_RULES: RepositoriesRules = Object.freeze({
   scanDirectories: Object.freeze([]),
   repositories: Object.freeze([]),
   repositoryLimit: REPOSITORY_LIMIT_DEFAULT,
-  backends: Object.freeze([]),
 })
 
 /** One read of a version-guarded JSON file under `<workspace>/.dsh/`. */
@@ -44,6 +42,8 @@ export interface LoadedWorkspaceJson<T> {
 /** One `.dsh/repositories.json` read: validated rules, optimistic revision, and any load error. */
 export interface LoadedRepositoriesConfig {
   rules: RepositoriesRules
+  /** Former Git selections, for migration only. Presence includes an empty legacy list. */
+  legacyGitPaths?: readonly string[]
   revision: string
   version?: WorkspaceFsVersion
   error?: string
@@ -136,24 +136,25 @@ export async function writeWorkspaceJson(
   }
 }
 
-function readBackends(value: unknown): BackendPreference[] {
-  if (value === undefined) return []
+function readLegacyGitPaths(value: unknown): string[] {
   if (!Array.isArray(value) || value.length > REPOSITORY_CONFIG_PATH_MAX) {
     throw new RepositoryConfigError(CONFIG_INVALID, 'Backend preferences must be a list of path and backend pairs.')
   }
   const seen = new Set<string>()
-  return (value as readonly unknown[]).map(entry => {
+  const gitPaths: string[] = []
+  for (const entry of value as readonly unknown[]) {
     if (!isRecord(entry) || Object.keys(entry).some(key => key !== 'path' && key !== 'vcs')) {
       throw new RepositoryConfigError(CONFIG_INVALID, 'Each backend preference names a path and a backend.')
     }
     const path = validateRepoPath(entry.path)
     const vcs = entry.vcs
-    if (path === undefined || typeof vcs !== 'string' || !BACKENDS.has(vcs as VcsBackendId) || seen.has(path)) {
+    if (path === undefined || (vcs !== 'git' && vcs !== 'jujutsu') || seen.has(path)) {
       throw new RepositoryConfigError(CONFIG_INVALID, 'Each backend preference names one relative path and a known backend.')
     }
     seen.add(path)
-    return { path, vcs: vcs as VcsBackendId }
-  })
+    if (vcs === 'git') gitPaths.push(path)
+  }
+  return gitPaths
 }
 
 function readPathList(value: Record<string, unknown>, key: 'scanDirectories' | 'repositories'): readonly string[] {
@@ -182,15 +183,22 @@ export function readRepositoriesRules(value: unknown): RepositoriesRules {
   if (!isRecord(value) || Object.keys(value).some(key => !Object.hasOwn(DEFAULT_REPOSITORIES_RULES, key))) {
     throw new RepositoryConfigError(
       CONFIG_INVALID,
-      'The repository configuration may only contain scanDirectories, repositories, repositoryLimit, and backends.',
+      'The repository configuration may only contain scanDirectories, repositories and repositoryLimit.',
     )
   }
   return {
     scanDirectories: readPathList(value, 'scanDirectories'),
     repositories: readPathList(value, 'repositories'),
     repositoryLimit: readRepositoryLimit(value.repositoryLimit),
-    backends: readBackends(value.backends),
   }
+}
+
+type ConfigData = Pick<LoadedRepositoriesConfig, 'rules' | 'legacyGitPaths'>
+
+function readConfig(value: unknown): ConfigData {
+  if (!isRecord(value) || !Object.hasOwn(value, 'backends')) return { rules: readRepositoriesRules(value) }
+  const { backends, ...rules } = value
+  return { rules: readRepositoriesRules(rules), legacyGitPaths: readLegacyGitPaths(backends) }
 }
 
 /** Load `<cwd>/.dsh/repositories.json` with freshness verification. */
@@ -199,9 +207,9 @@ export async function loadRepositoriesConfig(
   cwd: WorkspaceFsTarget,
   signal?: AbortSignal,
 ): Promise<LoadedRepositoriesConfig> {
-  const loaded = await loadWorkspaceJson(fs, cwd, REPOSITORIES_CONFIG_FILE, DEFAULT_REPOSITORIES_RULES, readRepositoriesRules, signal)
+  const loaded = await loadWorkspaceJson(fs, cwd, REPOSITORIES_CONFIG_FILE, { rules: DEFAULT_REPOSITORIES_RULES }, readConfig, signal)
   return {
-    rules: loaded.value,
+    ...loaded.value,
     revision: loaded.revision,
     ...(loaded.version !== undefined ? { version: loaded.version } : {}),
     ...(loaded.error !== undefined ? { error: loaded.error } : {}),
@@ -221,6 +229,5 @@ export async function writeRepositoriesConfig(
     scanDirectories: rules.scanDirectories,
     repositories: rules.repositories,
     ...(rules.repositoryLimit === REPOSITORY_LIMIT_DEFAULT ? {} : { repositoryLimit: rules.repositoryLimit }),
-    ...(rules.backends.length === 0 ? {} : { backends: rules.backends }),
   }, scopeId, signal)
 }

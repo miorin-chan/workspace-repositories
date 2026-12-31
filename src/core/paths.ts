@@ -35,18 +35,6 @@ export function repositoryName(path: string): string {
   return name === undefined || name === '' ? path : name
 }
 
-/**
- * Normalize one repository path to its preference key relative to `cwd`:
- * `"."` when equal to `cwd`, POSIX relative path when inside `cwd`, else normalized input.
- */
-export function repositoryKey(cwd: string | null | undefined, path: string): string {
-  const root = cwd?.replaceAll('\\', '/').replace(/\/+$/u, '')
-  const normalized = path.replaceAll('\\', '/').replace(/\/+$/u, '')
-  if (root === undefined || root === '') return normalized
-  if (normalized === root) return '.'
-  return normalized.startsWith(`${root}/`) ? normalized.slice(root.length + 1) : normalized
-}
-
 /** Return the POSIX parent directory of a validated relative path, or `""` for depth-1 paths. */
 export function parentRelPath(relPath: string): string {
   const slash = relPath.lastIndexOf('/')

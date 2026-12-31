@@ -17,8 +17,6 @@ import {
 import type { DiscoveryTruncation, RepositoryLimit } from '../core/limits.js'
 import { repositoryName, validateRelPath } from '../core/paths.js'
 import type {
-  BackendPreference,
-  ConfigBackendEntry,
   ConfigPathEntry,
   DiscoveredWorkspaceRepository,
   RepositoriesConfigDescription,
@@ -51,7 +49,7 @@ export interface SaveRepositoriesBody {
   scanDirectories: unknown
   repositories: unknown
   repositoryLimit: unknown
-  backends: unknown
+  migrate?: unknown
 }
 
 export interface DiscoverRepositoriesOptions {
@@ -78,19 +76,6 @@ export async function mapLimited<T, R>(
     }
   }))
   return results
-}
-
-function backendPreferences(backends: readonly BackendPreference[], canonicalCwd: string): (path: string) => string | undefined {
-  const choices = new Map(backends.map(entry => [entry.path, entry.vcs]))
-  return path => {
-    const name = relative(canonicalCwd, path)
-    return choices.get(name === '' ? '.' : name.split(sep).join('/'))
-  }
-}
-
-function effectiveBackend(available: readonly string[], preferred: string | undefined): string | undefined {
-  if (available.length === 0) return undefined
-  return preferred !== undefined && available.includes(preferred) ? preferred : available[0]
 }
 
 async function resolveTarget(fs: WorkspaceFileSystem, path: string, signal?: AbortSignal): Promise<WorkspaceFsTarget | undefined> {
@@ -155,11 +140,14 @@ async function listChildDirectories(
   return { children, exceeded: false }
 }
 
+function isColocated(markers: readonly string[]): boolean {
+  return markers.includes('jujutsu') && markers.includes('git')
+}
+
 async function enclosingRepository(
   fs: WorkspaceFileSystem,
   canonicalCwd: string,
   signal?: AbortSignal,
-  prefer: (path: string) => string | undefined = () => undefined,
 ): Promise<EnclosingRepository | undefined> {
   let directory = canonicalCwd
   for (let depth = 0; depth < ENCLOSING_MAX_DEPTH; depth += 1) {
@@ -168,7 +156,7 @@ async function enclosingRepository(
       const target = await resolveTarget(fs, directory, signal)
       if (target === undefined) return undefined
       const path = fs.processPath(target)
-      return { path, vcs: effectiveBackend(available, prefer(path)), availableVcs: available }
+      return { path, vcs: available[0], availableVcs: available }
     }
     const parent = dirname(directory)
     if (parent === directory) break
@@ -185,16 +173,13 @@ export async function findEnclosingRepository(
 ): Promise<EnclosingRepository | null> {
   const cwdTarget = await resolveTarget(fs, cwd, signal)
   if (cwdTarget === undefined) return null
-  const canonicalCwd = fs.processPath(cwdTarget)
-  const { rules } = await loadRepositoriesConfig(fs, cwdTarget, signal)
-  return (await enclosingRepository(fs, canonicalCwd, signal, backendPreferences(rules.backends, canonicalCwd))) ?? null
+  return (await enclosingRepository(fs, fs.processPath(cwdTarget), signal)) ?? null
 }
 
 function createCollector(
   fs: WorkspaceFileSystem,
   cwdTarget: WorkspaceFsTarget,
   signal: AbortSignal | undefined,
-  prefer: (path: string) => string | undefined,
   limit: RepositoryLimit,
 ) {
   const entries = new Map<string, DiscoveredWorkspaceRepository>()
@@ -218,7 +203,7 @@ function createCollector(
       path,
       name: repositoryName(path),
       enclosing,
-      vcs: effectiveBackend(available, prefer(path)),
+      vcs: available[0],
       availableVcs: available,
       sources: [source],
     })
@@ -308,11 +293,10 @@ export async function discoverWorkspaceRepositories(
 ): Promise<WorkspaceRepositoryListing> {
   const cwdTarget = await requireCwdTarget(fs, cwd, signal)
   const canonicalCwd = fs.processPath(cwdTarget)
-  const { rules, revision, error } = await loadRepositoriesConfig(fs, cwdTarget, signal)
-  const prefer = backendPreferences(rules.backends, canonicalCwd)
-  const collector = createCollector(fs, cwdTarget, signal, prefer, rules.repositoryLimit)
+  const { rules, revision, error, legacyGitPaths } = await loadRepositoriesConfig(fs, cwdTarget, signal)
+  const collector = createCollector(fs, cwdTarget, signal, rules.repositoryLimit)
 
-  const enclosing = await enclosingRepository(fs, canonicalCwd, signal, prefer)
+  const enclosing = await enclosingRepository(fs, canonicalCwd, signal)
   if (enclosing !== undefined) {
     collector.add(enclosing.path, sameRepoPath(enclosing.path, canonicalCwd) ? cwdTarget : undefined, enclosing.availableVcs, { kind: 'default' }, true)
   }
@@ -344,6 +328,14 @@ export async function discoverWorkspaceRepositories(
   await collector.expandNestedDepthOne(canonicalCwd)
 
   const { repositories, truncation } = collector.result()
+  if (legacyGitPaths?.length) {
+    const previous = legacyGitPaths.map(path => join(canonicalCwd, path))
+    for (const repo of repositories) {
+      if (isColocated(repo.availableVcs) && previous.some(path => sameRepoPath(path, repo.path))) {
+        repo.pendingGitMigration = true
+      }
+    }
+  }
   if (options?.inspectCheckouts !== false && repositories.length > 0) {
     await mapLimited(repositories, INSPECT_CONCURRENCY, async repo => {
       const meta = await inspectVcsCheckout(fs, repo.path, repo.availableVcs, signal)
@@ -403,9 +395,8 @@ export async function resolveWorkspaceRepository(
   const cwdTarget = await requireCwdTarget(fs, cwd, signal)
   const canonicalCwd = fs.processPath(cwdTarget)
   const { rules } = await loadRepositoriesConfig(fs, cwdTarget, signal)
-  const prefer = backendPreferences(rules.backends, canonicalCwd)
 
-  const enclosing = await enclosingRepository(fs, canonicalCwd, signal, prefer)
+  const enclosing = await enclosingRepository(fs, canonicalCwd, signal)
   if (enclosing !== undefined && sameRepoPath(enclosing.path, query)) return enclosing
 
   if (!isPathWithin(canonicalCwd, query)) return undefined
@@ -431,14 +422,13 @@ export async function resolveWorkspaceRepository(
   }
 
   if (!eligible) return undefined
-  const vcs = effectiveBackend(available, prefer(path))
-  return vcs === undefined ? undefined : { path, vcs, availableVcs: available }
+  return { path, vcs: available[0], availableVcs: available }
 }
 
 async function describeConfig(
   fs: WorkspaceFileSystem,
   cwdTarget: WorkspaceFsTarget,
-  { rules, revision, error }: LoadedRepositoriesConfig,
+  { rules, revision, error, legacyGitPaths }: LoadedRepositoriesConfig,
   signal?: AbortSignal,
 ): Promise<RepositoriesConfigDescription> {
   const markersFor = async (relPath: string) => {
@@ -455,15 +445,16 @@ async function describeConfig(
     }
     return entries
   }
-  const backends: ConfigBackendEntry[] = []
-  for (const entry of rules.backends) {
-    backends.push({ path: entry.path, vcs: entry.vcs, available: (await markersFor(entry.path))?.includes(entry.vcs) === true })
+  const gitPaths: string[] = []
+  for (const path of legacyGitPaths ?? []) {
+    const available = await markersFor(path)
+    if (available && isColocated(available)) gitPaths.push(path)
   }
   return {
     scanDirectories: await describe(rules.scanDirectories, false),
     repositories: await describe(rules.repositories, true),
     repositoryLimit: rules.repositoryLimit,
-    backends,
+    ...(legacyGitPaths && { migration: { gitPaths } }),
     revision,
     ...(error !== undefined ? { error } : {}),
   }
@@ -500,8 +491,7 @@ export async function previewRepositoryRule(
   const target = await resolveDirectory(fs, cwdTarget, rel, signal)
   if (target === undefined) throw unavailablePath()
   const base = fs.processPath(cwdTarget)
-  const { rules } = await loadRepositoriesConfig(fs, cwdTarget, signal)
-  const collector = createCollector(fs, cwdTarget, signal, backendPreferences(rules.backends, base), REPOSITORY_LIMIT_DEFAULT)
+  const collector = createCollector(fs, cwdTarget, signal, REPOSITORY_LIMIT_DEFAULT)
   const source: RepositorySource = { kind, path: rel }
   await collector.inspectTopLevel(fs.processPath(target), target, source)
   if (kind === 'directory') await collector.scanTopLevel(target, source)
@@ -524,13 +514,13 @@ export async function saveRepositoriesConfig(
   fs: WorkspaceFileSystem,
   cwd: string,
   scopeId: string | null,
-  { revision, scanDirectories, repositories, repositoryLimit, backends }: SaveRepositoriesBody,
+  { revision, migrate, ...submitted }: SaveRepositoriesBody,
   signal?: AbortSignal,
 ): Promise<RepositoriesConfigDescription> {
-  if (typeof revision !== 'string' || !Array.isArray(scanDirectories) || !Array.isArray(repositories)) {
+  if (typeof revision !== 'string' || !Array.isArray(submitted.scanDirectories) || !Array.isArray(submitted.repositories)) {
     throw new RepositoryConfigError('repository-config-invalid', 'The repository configuration requires a revision and both path lists.')
   }
-  const rules = readRepositoriesRules({ scanDirectories, repositories, repositoryLimit, backends })
+  const rules = readRepositoriesRules(submitted)
   const target = await requireCwdTarget(fs, cwd, signal)
   const current = await loadRepositoriesConfig(fs, target, signal)
   if (current.error === 'repository-path-unavailable') throw unavailablePath()
@@ -540,13 +530,14 @@ export async function saveRepositoriesConfig(
   if (current.error !== undefined) {
     throw new RepositoryConfigError('repository-config-invalid', 'Correct the repository configuration file before saving.')
   }
+  if (migrate !== (current.legacyGitPaths === undefined ? undefined : true)) {
+    throw new RepositoryConfigError('repository-config-invalid', 'Confirm removal of legacy tool preferences before saving.')
+  }
 
   const draft = await describeConfig(fs, target, { rules, revision }, signal)
   for (const key of CONFIG_PATH_KEYS) {
     if (draft[key].some(entry => !entry.available && !current.rules[key].includes(entry.path))) throw unavailablePath()
   }
-  const previous = new Map(current.rules.backends.map(entry => [entry.path, entry.vcs]))
-  if (draft.backends.some(entry => !entry.available && previous.get(entry.path) !== entry.vcs)) throw unavailablePath()
 
   await writeRepositoriesConfig(fs, target, current, rules, scopeId, signal)
   return describeConfig(fs, target, await loadRepositoriesConfig(fs, target, signal), signal)

@@ -1,13 +1,3 @@
-.ws-repo-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-}
-
 .ws-repo-dialog-layer {
   position: absolute;
   inset: 0;
@@ -130,6 +120,9 @@
   line-height: 18px;
 }
 
+.ws-repo-migration { display: grid; gap: 6px; overflow-wrap: anywhere; }
+.ws-repo-migration label { display: flex; gap: 6px; align-items: baseline; }
+
 .ws-repo-section p,
 .ws-repo-section ul { margin: 0; }
 .ws-repo-section ul {
@@ -207,8 +200,6 @@
 .ws-repo-dialog button.ws-repo-button-icon { min-width: 28px; padding-inline: 6px; }
 
 .ws-repo-dialog-select { position: relative; display: inline-flex; align-items: center; width: 100%; }
-.ws-repo-backend { flex: 0 0 auto; }
-.ws-repo-backend .ws-repo-dialog-select { width: auto; }
 .ws-repo-dialog-input {
   width: 100%;
   height: 30px;

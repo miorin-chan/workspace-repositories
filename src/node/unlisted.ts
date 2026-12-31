@@ -16,7 +16,7 @@ import {
   UNLISTED_SCAN_REPOSITORY_MAX,
 } from '../core/limits.js'
 import { validateRelPath } from '../core/paths.js'
-import { groupUnlistedRoots } from '../core/protocol.js'
+import { groupUnlistedRoots, VCS_MARKERS } from '../core/protocol.js'
 import type { RepositoriesRules, UnlistedHint, UnlistedRoot, UnlistedScanResult } from '../core/protocol.js'
 import { loadRepositoriesConfig } from './config.js'
 import type { WorkspaceFileSystem, WorkspaceFsDirEntry, WorkspaceFsTarget } from './fs.js'
@@ -192,7 +192,7 @@ export async function scanUnlistedRepositories(
       }
 
       const names = new Set(entries.map(entry => entry.name))
-      const availableVcs = [...(names.has('.jj') ? ['jujutsu'] : []), ...(names.has('.git') ? ['git'] : [])]
+      const availableVcs = VCS_MARKERS.filter(({ marker }) => names.has(marker)).map(({ vcs }) => vcs)
       if (availableVcs.length > 0 && depth > 0) {
         candidates.push({ path: fs.processPath(target), availableVcs })
         continue

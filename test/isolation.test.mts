@@ -92,7 +92,14 @@ test('core and react entry graphs load no Node module and no node-layer module',
     assert.deepEqual(files.filter(file => file.includes(`${join('dist', 'node')}`)), [], entry)
   }
   const { bare, files } = graphOf(join(ROOT, 'dist/react/index.js'))
-  assert.deepEqual([...bare].sort(), ['react', 'react/jsx-runtime'])
+  assert.deepEqual([...bare].sort(), [
+    '@miorin/workbench-ui/dialog',
+    '@miorin/workbench-ui/primitives',
+    '@miorin/workbench-ui/theme',
+    '@miorin/workbench-ui/tooltip',
+    'react',
+    'react/jsx-runtime',
+  ])
   assert.equal(files.includes(join(ROOT, 'dist/react/locales.js')), false)
   for (const locale of NON_ENGLISH_LOCALES) {
     assert.equal(files.includes(join(ROOT, `dist/react/locales/${locale}.js`)), false, locale)

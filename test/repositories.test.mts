@@ -487,11 +487,28 @@ const FRAGMENT_TYPE = Symbol.for('react.fragment')
 
 type ElementNode = ReactElement<Record<string, unknown>>
 
+type ReactInternals = { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: { H: unknown } }
+
+// When `@miorin/workbench-ui` is symlinked locally, Node resolves its peer `react` from its own node_modules.
+const workbenchReact = await (async (): Promise<ReactInternals> => {
+  const { createRequire } = await import('node:module')
+  const req = createRequire(import.meta.resolve('@miorin/workbench-ui/tooltip'))
+  return req('react') as ReactInternals
+})()
+
 function renderTree(node: ReactNode, contexts: Map<unknown, unknown> = new Map()): ReactNode {
-  const internals = (React as unknown as {
-    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: { H: unknown }
-  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
-  const previous = internals.H
+  const localInternals = (React as unknown as ReactInternals).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+  const peerInternals = workbenchReact.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+  const previousLocal = localInternals.H
+  const previousPeer = peerInternals.H
+  const setDispatcher = (value: unknown) => {
+    localInternals.H = value
+    peerInternals.H = value
+  }
+  const restoreDispatchers = () => {
+    localInternals.H = previousLocal
+    peerInternals.H = previousPeer
+  }
   let activeContexts = contexts
   const dispatcher = {
     useContext<T>(ctx: { _currentValue: T }): T {
@@ -521,17 +538,17 @@ function renderTree(node: ReactNode, contexts: Map<unknown, unknown> = new Map()
       }
       if (typed.$$typeof === FORWARD_REF_TYPE && typeof typed.render === 'function') {
         activeContexts = stack
-        internals.H = dispatcher
+        setDispatcher(dispatcher)
         const rendered = typed.render(element.props, null)
-        internals.H = previous
+        restoreDispatchers()
         return visit(rendered, stack)
       }
     }
     if (typeof type === 'function') {
       activeContexts = stack
-      internals.H = dispatcher
+      setDispatcher(dispatcher)
       const rendered = (type as (props: Record<string, unknown>) => ReactNode)(element.props)
-      internals.H = previous
+      restoreDispatchers()
       return visit(rendered, stack)
     }
     if ('children' in element.props) {
@@ -542,7 +559,7 @@ function renderTree(node: ReactNode, contexts: Map<unknown, unknown> = new Map()
   try {
     return visit(node, contexts)
   } finally {
-    internals.H = previous
+    restoreDispatchers()
   }
 }
 
@@ -637,4 +654,30 @@ test('RepositoryConfigDialog scopes primitives prop and defaults to English with
     }),
   ))
   assert.equal(findElements(overriddenTree, el => el.props['data-host-btn'] === '').length, 0)
+})
+
+test('RepositoryConfigDialog delegates modal dismissal through IME-safe ModalDialog', () => {
+  const api = {
+    getConfig: async () => ({ revision: 'absent', scanDirectories: [], repositories: [], repositoryLimit: 50 }),
+    previewRule: async () => ({ repositories: [], truncated: false }),
+    scanUnlisted: async () => ({ roots: [], directories: [], truncated: false }),
+    saveConfig: async () => ({ revision: 'r1', scanDirectories: [], repositories: [], repositoryLimit: 50 }),
+  }
+  let cancels = 0
+  const tree = renderTree(h(RepositoryConfigDialog, {
+    api,
+    cwd: '/ws',
+    repositories: [],
+    truncation: null,
+    onCancel: () => { cancels += 1 },
+    onSaved: () => {},
+  }))
+  const layer = findElements(tree, el => el.props.className === 'ws-repo-dialog-layer')[0]
+  assert.ok(layer !== undefined)
+  const onKeyDown = layer.props.onKeyDown as (event: Record<string, unknown>) => void
+  onKeyDown({ key: 'Escape', isComposing: true, preventDefault() {}, stopPropagation() {} })
+  onKeyDown({ key: 'Escape', keyCode: 229, preventDefault() {}, stopPropagation() {} })
+  assert.equal(cancels, 0)
+  onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  assert.equal(cancels, 1)
 })

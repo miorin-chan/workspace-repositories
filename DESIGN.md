@@ -60,7 +60,8 @@
     并将同一父目录下拥有 ≥ 2 个直属未纳入仓的路径聚合为容器目录建议，支持一键加入 `scanDirectories`。
 - **宿主无关三层架构**：
   - `./core`（零 Node/DOM/React）、`./node`（窄文件系统端口 + 标准 `node:fs` 适配）、
-    `./react`（通过 React Context 注入的可插拔 UI 原语、可替换主题 token 前缀与轻量英语回退）；
+    `./react`（基于 `@miorin/workbench-ui` 复用的可插拔 UI 原语与 IME 安全的 `ModalDialog` 外壳、
+    可替换主题 token 前缀与轻量英语回退）；
     完整八语词典聚合器与单语词典分别位于 `./react/locales` 与 `./react/locales/<lang>`，
     使仅引入 `<RepositoryConfigDialog>` 的宿主不会被动打包其余语言。
     零 `@deepseek-ai/*` 依赖。

@@ -87,6 +87,9 @@
       "optional": true
     }
   },
+  "dependencies": {
+    "@miorin/workbench-ui": "0.1.0"
+  },
   "scripts": {
     "build": "node scripts/build.mts",
     "prepare": "pnpm run build 1>&2",

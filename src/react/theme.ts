@@ -1,3 +1,4 @@
+import { withTokenPrefix } from '@miorin/workbench-ui/theme'
 import rawStyles from './styles.css'
 
 /**
@@ -5,6 +6,5 @@ import rawStyles from './styles.css'
  * property prefixes mapped to the host token namespace (e.g. `'--dsw'`).
  */
 export function workspaceRepositoriesStyles(prefix = '--dsw'): string {
-  const normalized = prefix.endsWith('-') ? prefix.slice(0, -1) : prefix
-  return rawStyles.replaceAll('--ws-repo-', `${normalized}-`)
+  return withTokenPrefix(rawStyles, prefix, '--ws-repo-', '--dsw-')
 }

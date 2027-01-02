@@ -2,8 +2,9 @@
  * Shared modal dialog editing `<workspace>/.kanon/repositories.json`.
  */
 
+import { isComposingKeyEvent, ModalDialog } from '@miorin/workbench-ui/dialog'
 import { useEffect, useRef, useState } from 'react'
-import type { KeyboardEvent, PointerEvent, ReactNode, SelectHTMLAttributes } from 'react'
+import type { ReactNode, SelectHTMLAttributes } from 'react'
 
 import { DIRECTORY_CHECK_MAX, parseRepositoryLimit, REPOSITORY_CONFIG_PATH_MAX, REPOSITORY_LIMIT_DEFAULT } from '../core/limits.js'
 import type { DiscoveryTruncation, RepositoryLimit } from '../core/limits.js'
@@ -26,7 +27,6 @@ import type { WorkspaceRepositoryPrimitives } from './primitives.js'
 
 const defaultT: WorkspaceRepoTranslate = (key, params) => interpolate(en[key] ?? key, params)
 
-const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 const LIMIT_CHOICES: readonly RepositoryLimit[] = [REPOSITORY_LIMIT_DEFAULT, 100, 200, 500, 'unlimited']
 const TRUNCATION_KEYS: Readonly<Record<DiscoveryTruncation, string>> = Object.freeze({
   'repository-limit': 'repositoryConfig.repositoryLimitReached',
@@ -250,12 +250,6 @@ export function RepositoryConfigDialog({
   const relativePath = path.startsWith('/') ? path : path.replace(/^(?:\.\/)+/u, '').replace(/\/+$/u, '')
 
   useEffect(() => {
-    const target = formRef.current?.querySelector<HTMLElement>('[data-autofocus]') ?? formRef.current?.querySelector<HTMLElement>(FOCUSABLE)
-    target?.focus()
-    if (target?.tagName === 'INPUT') (target as HTMLInputElement).select?.()
-  }, [])
-
-  useEffect(() => {
     const controller = new AbortController()
     lifetime.current = controller
     api.getConfig(controller.signal).then(result => {
@@ -472,45 +466,21 @@ export function RepositoryConfigDialog({
     }
   }
 
-  const onLayerKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      if (!saving) onCancel()
-      return
-    }
-    if (event.key !== 'Tab') return
-    const items = Array.from(formRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])
-    if (items.length === 0) return
-    const index = items.findIndex(item => item === document.activeElement)
-    if (event.shiftKey && index <= 0) {
-      event.preventDefault()
-      items[items.length - 1]?.focus()
-    } else if (!event.shiftKey && (index < 0 || index === items.length - 1)) {
-      event.preventDefault()
-      items[0]?.focus()
-    }
-  }
-
   const bindButton = (map: Map<string, HTMLButtonElement>, key: string) => (button: HTMLButtonElement | null) => {
     if (button === null) map.delete(key)
     else map.set(key, button)
   }
 
   const dialog = (
-    <div
-      className="ws-repo-dialog-layer"
-      onPointerDown={(event: PointerEvent<HTMLDivElement>) => { if (event.target === event.currentTarget && !saving) onCancel() }}
-      onKeyDown={onLayerKeyDown}
+    <ModalDialog
+      titleId="ws-repo-config-title"
+      busy={saving}
+      layerClassName="ws-repo-dialog-layer"
+      dialogClassName="ws-repo-dialog"
+      formRef={formRef}
+      onCancel={onCancel}
+      onSubmit={() => { void save() }}
     >
-      <form
-        ref={formRef}
-        className="ws-repo-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ws-repo-config-title"
-        onSubmit={event => { event.preventDefault(); if (!saving) void save() }}
-      >
         <h3 ref={headingRef} className="ws-repo-dialog-title" id="ws-repo-config-title" tabIndex={-1} data-autofocus="">
           {t('repositoryConfig.manage')}
         </h3>
@@ -583,7 +553,7 @@ export function RepositoryConfigDialog({
                 aria-describedby={kind === 'directory' ? 'ws-repo-config-hint' : undefined}
                 onChange={event => { clearPreview(); setAddedPath(null); setPath(event.target.value) }}
                 onKeyDown={event => {
-                  if (event.key !== 'Enter' || event.nativeEvent?.isComposing || (event as unknown as { isComposing?: boolean }).isComposing) return
+                  if (event.key !== 'Enter' || isComposingKeyEvent(event)) return
                   event.preventDefault()
                   void checkPath()
                 }}
@@ -730,8 +700,7 @@ export function RepositoryConfigDialog({
           <Button variant="outline" size="sm" aria-disabled={saving} onClick={() => { if (!saving) onCancel() }}>{t('branch.cancel')}</Button>
           <Button type="submit" variant="primary" size="sm" className="ws-repo-save" disabled={!canSave}>{t('repositoryConfig.save')}</Button>
         </div>
-      </form>
-    </div>
+    </ModalDialog>
   )
   return primitives === undefined
     ? dialog

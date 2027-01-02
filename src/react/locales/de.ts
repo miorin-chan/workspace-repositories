@@ -5,7 +5,7 @@ export default Object.freeze({
   'error.network': 'Der Host konnte nicht erreicht werden.',
   'error.internal': 'Die Repository-Anfrage konnte nicht abgeschlossen werden.',
   'error.timeout': 'Zeitüberschreitung bei der Anfrage.',
-  'error.repositoryConfigInvalid': 'Die Repository-Einstellungen sind ungültig. Prüfen Sie .dsh/repositories.json im Arbeitsordner.',
+  'error.repositoryConfigInvalid': 'Die Repository-Einstellungen sind ungültig. Prüfen Sie .kanon/repositories.json im Arbeitsordner.',
   'error.repositoryConfigConflict': 'Die Repository-Einstellungen wurden auf dem Datenträger geändert. Laden Sie sie vor dem Speichern neu.',
   'error.repositoryConfigWriteFailed': 'Die Repository-Einstellungen konnten nicht gespeichert werden.',
   'error.repositoryPathUnavailable': 'Dieser Pfad ist nicht verfügbar oder passt nicht zum gewählten Regeltyp.',

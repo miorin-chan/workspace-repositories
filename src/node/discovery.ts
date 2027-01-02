@@ -1,6 +1,6 @@
 /**
  * Workspace repository discovery, direct target eligibility checks, rule
- * preview, and configuration editing built on `<workspace>/.dsh/repositories.json`.
+ * preview, and configuration editing built on `<workspace>/.kanon/repositories.json`.
  */
 
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
@@ -284,7 +284,7 @@ function createCollector(
   }
 }
 
-/** Discover all repositories governed by `.dsh/repositories.json` and default recursive depth-1 rules. */
+/** Discover all repositories governed by `.kanon/repositories.json` and default recursive depth-1 rules. */
 export async function discoverWorkspaceRepositories(
   fs: WorkspaceFileSystem,
   cwd: string,
@@ -460,7 +460,7 @@ async function describeConfig(
   }
 }
 
-/** Read `.dsh/repositories.json` with live availability annotations for the configuration dialog. */
+/** Read `.kanon/repositories.json` with live availability annotations for the configuration dialog. */
 export async function describeRepositoriesConfig(
   fs: WorkspaceFileSystem,
   cwd: string,
@@ -509,7 +509,7 @@ export async function previewRepositoryRule(
   }
 }
 
-/** Validate and atomically save `<cwd>/.dsh/repositories.json`. */
+/** Validate and atomically save `<cwd>/.kanon/repositories.json`. */
 export async function saveRepositoriesConfig(
   fs: WorkspaceFileSystem,
   cwd: string,

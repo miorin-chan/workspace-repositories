@@ -5,7 +5,7 @@ export default Object.freeze({
   'error.network': 'ホストに接続できませんでした。',
   'error.internal': 'リポジトリ設定リクエストを完了できませんでした。',
   'error.timeout': 'リクエストがタイムアウトしました。',
-  'error.repositoryConfigInvalid': 'リポジトリ設定が無効です。作業フォルダーの .dsh/repositories.json を確認してください。',
+  'error.repositoryConfigInvalid': 'リポジトリ設定が無効です。作業フォルダーの .kanon/repositories.json を確認してください。',
   'error.repositoryConfigConflict': 'ディスク上のリポジトリ設定が更新されました。再読み込みしてから保存してください。',
   'error.repositoryConfigWriteFailed': 'リポジトリ設定を保存できませんでした。',
   'error.repositoryPathUnavailable': 'このパスは利用できないか、選択したルールの種類に一致しません。',

@@ -5,7 +5,7 @@ export default Object.freeze({
   'error.network': 'Impossible de joindre l’hôte.',
   'error.internal': 'La requête sur les dépôts n’a pas pu aboutir.',
   'error.timeout': 'La requête a expiré.',
-  'error.repositoryConfigInvalid': 'La configuration des dépôts est invalide. Vérifiez .dsh/repositories.json dans le dossier de travail.',
+  'error.repositoryConfigInvalid': 'La configuration des dépôts est invalide. Vérifiez .kanon/repositories.json dans le dossier de travail.',
   'error.repositoryConfigConflict': 'La configuration des dépôts a changé sur le disque. Rechargez-la avant d’enregistrer.',
   'error.repositoryConfigWriteFailed': 'Impossible d’enregistrer la configuration des dépôts.',
   'error.repositoryPathUnavailable': 'Ce chemin est indisponible ou ne correspond pas au type de règle choisi.',

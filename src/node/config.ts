@@ -1,6 +1,7 @@
 /**
- * Reading and atomic version-guarded writing of `<workspace>/.dsh/*.json`
- * configs, including the shared `<workspace>/.dsh/repositories.json`.
+ * Reading and atomic version-guarded writing of workspace JSON configs under a
+ * hidden directory (defaulting to `<workspace>/.kanon/` for the shared
+ * `<workspace>/.kanon/repositories.json`).
  */
 
 import { createHash } from 'node:crypto'
@@ -22,7 +23,7 @@ const MAX_BYTES = 64 * 1024
 const CONFIG_INVALID = 'repository-config-invalid'
 const CONFLICT_CODES = new Set(['FS_STALE_VERSION', 'FS_NOT_OBSERVED', 'FS_ALREADY_EXISTS'])
 
-export const REPOSITORIES_CONFIG_DIR = '.dsh'
+export const REPOSITORIES_CONFIG_DIR = '.kanon'
 export const REPOSITORIES_CONFIG_FILE = 'repositories.json'
 
 export const DEFAULT_REPOSITORIES_RULES: RepositoriesRules = Object.freeze({
@@ -31,7 +32,7 @@ export const DEFAULT_REPOSITORIES_RULES: RepositoriesRules = Object.freeze({
   repositoryLimit: REPOSITORY_LIMIT_DEFAULT,
 })
 
-/** One read of a version-guarded JSON file under `<workspace>/.dsh/`. */
+/** One read of a version-guarded JSON file under `<workspace>/<configDir>/`. */
 export interface LoadedWorkspaceJson<T> {
   value: T
   revision: string
@@ -39,7 +40,7 @@ export interface LoadedWorkspaceJson<T> {
   error?: string
 }
 
-/** One `.dsh/repositories.json` read: validated rules, optimistic revision, and any load error. */
+/** One `.kanon/repositories.json` read: validated rules, optimistic revision, and any load error. */
 export interface LoadedRepositoriesConfig {
   rules: RepositoriesRules
   /** Former Git selections, for migration only. Presence includes an empty legacy list. */
@@ -49,14 +50,22 @@ export interface LoadedRepositoriesConfig {
   error?: string
 }
 
-/** Resolve `<cwd>/.dsh/<fileName>`, refusing symlinked directories, symlinked files, or escapes. */
+function assertConfigDirName(configDir: string): void {
+  if (configDir === '' || configDir === '.' || configDir === '..' || /[/\\\0]/u.test(configDir)) {
+    throw new RepositoryConfigError('repository-path-unavailable', 'The repository configuration path is unavailable.')
+  }
+}
+
+/** Resolve `<cwd>/<configDir>/<fileName>`, refusing symlinked directories, symlinked files, or escapes. */
 async function workspaceConfigTarget(
   fs: WorkspaceFileSystem,
   cwd: WorkspaceFsTarget,
   fileName: string,
   signal?: AbortSignal,
+  configDir: string = REPOSITORIES_CONFIG_DIR,
 ): Promise<WorkspaceFsTarget> {
-  const directory = join(fs.processPath(cwd), REPOSITORIES_CONFIG_DIR)
+  assertConfigDirName(configDir)
+  const directory = join(fs.processPath(cwd), configDir)
   const path = join(directory, fileName)
   const info = await fs.lstat(directory, {}, signal)
   const file = info?.type === 'directory' ? await fs.lstat(path, {}, signal) : undefined
@@ -70,7 +79,7 @@ async function workspaceConfigTarget(
   return target
 }
 
-/** Read and validate `<cwd>/.dsh/<fileName>` with TOCTOU version checks and a content hash revision. */
+/** Read and validate `<cwd>/<configDir>/<fileName>` with TOCTOU version checks and a content hash revision. */
 export async function loadWorkspaceJson<T>(
   fs: WorkspaceFileSystem,
   cwd: WorkspaceFsTarget,
@@ -78,9 +87,10 @@ export async function loadWorkspaceJson<T>(
   defaults: T,
   parse: (raw: unknown) => T,
   signal?: AbortSignal,
+  configDir: string = REPOSITORIES_CONFIG_DIR,
 ): Promise<LoadedWorkspaceJson<T>> {
   try {
-    const target = await workspaceConfigTarget(fs, cwd, fileName, signal)
+    const target = await workspaceConfigTarget(fs, cwd, fileName, signal, configDir)
     const info = await fs.stat(target, signal)
     if (info === undefined) return { value: defaults, revision: 'absent' }
     if (info.type !== 'file') return { value: defaults, revision: 'invalid', error: CONFIG_INVALID }
@@ -102,7 +112,7 @@ export async function loadWorkspaceJson<T>(
   }
 }
 
-/** Write `<cwd>/.dsh/<fileName>` atomically under the version token read during load. */
+/** Write `<cwd>/<configDir>/<fileName>` atomically under the version token read during load. */
 export async function writeWorkspaceJson(
   fs: WorkspaceFileSystem,
   cwd: WorkspaceFsTarget,
@@ -111,12 +121,13 @@ export async function writeWorkspaceJson(
   payload: unknown,
   scopeId: string | null,
   signal?: AbortSignal,
+  configDir: string = REPOSITORIES_CONFIG_DIR,
 ): Promise<void> {
   const text = `${JSON.stringify(payload, null, 2)}\n`
   if (Buffer.byteLength(text) > MAX_BYTES) {
     throw new RepositoryConfigError(CONFIG_INVALID, 'The configuration exceeds the size limit.')
   }
-  const target = await workspaceConfigTarget(fs, cwd, fileName, signal)
+  const target = await workspaceConfigTarget(fs, cwd, fileName, signal, configDir)
   const expected: WorkspaceFsWriteIntent = expectedVersion === undefined
     ? { kind: 'createIfAbsent' }
     : { kind: 'replaceIfVersion', version: expectedVersion }
@@ -178,7 +189,7 @@ function readRepositoryLimit(value: unknown): RepositoryLimit {
   return limit
 }
 
-/** Parse and validate the discovery rules object of `.dsh/repositories.json`. */
+/** Parse and validate the discovery rules object of `.kanon/repositories.json`. */
 export function readRepositoriesRules(value: unknown): RepositoriesRules {
   if (!isRecord(value) || Object.keys(value).some(key => !Object.hasOwn(DEFAULT_REPOSITORIES_RULES, key))) {
     throw new RepositoryConfigError(
@@ -201,7 +212,7 @@ function readConfig(value: unknown): ConfigData {
   return { rules: readRepositoriesRules(rules), legacyGitPaths: readLegacyGitPaths(backends) }
 }
 
-/** Load `<cwd>/.dsh/repositories.json` with freshness verification. */
+/** Load `<cwd>/.kanon/repositories.json` with freshness verification. */
 export async function loadRepositoriesConfig(
   fs: WorkspaceFileSystem,
   cwd: WorkspaceFsTarget,
@@ -216,7 +227,7 @@ export async function loadRepositoriesConfig(
   }
 }
 
-/** Write `<cwd>/.dsh/repositories.json` guarded by the revision observed during load. */
+/** Write `<cwd>/.kanon/repositories.json` guarded by the revision observed during load. */
 export async function writeRepositoriesConfig(
   fs: WorkspaceFileSystem,
   cwd: WorkspaceFsTarget,

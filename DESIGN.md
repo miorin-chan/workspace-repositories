@@ -8,13 +8,13 @@
 
 如果每个插件各自维护一份仓库配置文件与一套管理弹窗，用户在多仓工作区里就不得不重复配置多遍，
 还会出现「A 面板认出了这 84 个仓库，B 面板却看不见」的口径割裂。
-本包将工作区仓库发现规则、`.dsh/repositories.json` 持久化、纯文件系统未纳入探测/深扫，
+本包将工作区仓库发现规则、`.kanon/repositories.json` 持久化、纯文件系统未纳入探测/深扫，
 以及共享的「管理仓库」React 弹窗抽离为宿主无关的基础层，同时原生支持 Git（`.git`）与 Jujutsu（`.jj`）。
 
 ## 目标体验与边界
 
-- **单一真源 `.dsh/repositories.json`**：
-  - 存放于工作区 `<cwd>/.dsh/repositories.json`，保存 `scanDirectories`、`repositories`、
+- **单一真源 `.kanon/repositories.json`**：
+  - 存放于工作区 `<cwd>/.kanon/repositories.json`，保存 `scanDirectories`、`repositories`、
     可选的 `repositoryLimit`（1–1,000 或 `"unlimited"`，默认 50，默认值省略）。
   - 宿主插件专属的设置（例如版本工作台的 `batchScope`、`batchConcurrency`）留在各插件自己的配置文件中，不混入本文件。
   - 读写严格校验工作区路径包含边界，拒绝绝对路径、`..` 逃逸、符号链接别名，并用版本号守卫防止覆盖并发修改。

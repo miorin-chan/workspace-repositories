@@ -5,7 +5,7 @@ export default Object.freeze({
   'error.network': 'Não foi possível contatar o Host.',
   'error.internal': 'Não foi possível concluir a solicitação de repositórios.',
   'error.timeout': 'A solicitação expirou.',
-  'error.repositoryConfigInvalid': 'As configurações dos repositórios são inválidas. Confira .dsh/repositories.json no diretório de trabalho.',
+  'error.repositoryConfigInvalid': 'As configurações dos repositórios são inválidas. Confira .kanon/repositories.json no diretório de trabalho.',
   'error.repositoryConfigConflict': 'As configurações dos repositórios mudaram no disco. Recarregue antes de salvar.',
   'error.repositoryConfigWriteFailed': 'Não foi possível salvar as configurações dos repositórios.',
   'error.repositoryPathUnavailable': 'Este caminho está indisponível ou não corresponde ao tipo de regra selecionado.',

@@ -1,4 +1,10 @@
-export { loadRepositoriesConfig, loadWorkspaceJson, writeWorkspaceJson } from './config.js'
+export {
+  loadRepositoriesConfig,
+  loadWorkspaceJson,
+  REPOSITORIES_CONFIG_DIR,
+  REPOSITORIES_CONFIG_FILE,
+  writeWorkspaceJson,
+} from './config.js'
 export type { LoadedRepositoriesConfig, LoadedWorkspaceJson } from './config.js'
 export {
   describeRepositoriesConfig,

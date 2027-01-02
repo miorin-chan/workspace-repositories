@@ -5,7 +5,7 @@ export default Object.freeze({
   'error.network': 'No se pudo contactar con el Host.',
   'error.internal': 'No se pudo completar la solicitud de repositorios.',
   'error.timeout': 'La solicitud superó el tiempo de espera.',
-  'error.repositoryConfigInvalid': 'La configuración de repositorios no es válida. Revise .dsh/repositories.json en el directorio de trabajo.',
+  'error.repositoryConfigInvalid': 'La configuración de repositorios no es válida. Revise .kanon/repositories.json en el directorio de trabajo.',
   'error.repositoryConfigConflict': 'La configuración de repositorios cambió en el disco. Vuelva a cargarla antes de guardar.',
   'error.repositoryConfigWriteFailed': 'No se pudo guardar la configuración de repositorios.',
   'error.repositoryPathUnavailable': 'Esta ruta no está disponible o no coincide con el tipo de regla seleccionado.',

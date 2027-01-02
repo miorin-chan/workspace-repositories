@@ -21,11 +21,15 @@ import {
   discoverWorkspaceRepositories,
   findEnclosingRepository,
   inspectVcsCheckout,
+  loadWorkspaceJson,
   previewRepositoryRule,
   probeUnlistedHint,
+  REPOSITORIES_CONFIG_DIR,
+  REPOSITORIES_CONFIG_FILE,
   resolveWorkspaceRepository,
   saveRepositoriesConfig,
   scanUnlistedRepositories,
+  writeWorkspaceJson,
 } from '../dist/node/index.js'
 import React, { createElement as h } from 'react'
 import type { ReactElement, ReactNode } from 'react'
@@ -170,8 +174,8 @@ test('legacy Git preferences gate migration without changing the tool or writing
   const git = join(cwd, 'git')
   for (const dir of [cwd, nested, git]) makeGitRepo(dir)
   for (const dir of [cwd, nested]) makeJjRepo(dir)
-  mkdirSync(join(cwd, '.dsh'))
-  const config = join(cwd, '.dsh', 'repositories.json')
+  mkdirSync(join(cwd, '.kanon'))
+  const config = join(cwd, '.kanon', 'repositories.json')
   const rules = { scanDirectories: ['group'], repositories: ['git'], repositoryLimit: 12 }
   const legacy = JSON.stringify({ ...rules, backends: ['.', 'group/nested', 'git'].map(path => ({ path, vcs: 'git' })) })
   writeFileSync(config, legacy)
@@ -200,8 +204,8 @@ test('legacy Git preferences gate migration without changing the tool or writing
 
 test('legacy fields remain strict and can be removed even without a Git override', async t => {
   const cwd = tempWorkspace(t)
-  mkdirSync(join(cwd, '.dsh'))
-  const file = join(cwd, '.dsh', 'repositories.json')
+  mkdirSync(join(cwd, '.kanon'))
+  const file = join(cwd, '.kanon', 'repositories.json')
   const jj = { path: '.', vcs: 'jujutsu' }
   for (const backends of [null, {}, [jj, jj], [{ ...jj, path: '../escape' }], [{ ...jj, vcs: 'bad' }], [{ ...jj, x: 1 }]]) {
     writeFileSync(file, JSON.stringify({ backends }))
@@ -266,16 +270,34 @@ test('repositories.json save/load enforces validation, symlink containment and c
   )
 
   // Unknown key in repositories.json yields invalid config error.
-  writeFileSync(join(cwd, '.dsh', 'repositories.json'), JSON.stringify({ scanDirectories: [], batchScope: 'all' }))
+  writeFileSync(join(cwd, '.kanon', 'repositories.json'), JSON.stringify({ scanDirectories: [], batchScope: 'all' }))
   const invalid = await describeRepositoriesConfig(fs, cwd)
   assert.equal(invalid.error, 'repository-config-invalid')
 
   // Symlinked repositories.json is rejected.
   writeFileSync(join(outside, 'repositories.json'), JSON.stringify({ scanDirectories: [], repositories: [] }))
-  rmSync(join(cwd, '.dsh', 'repositories.json'))
-  symlinkSync(join(outside, 'repositories.json'), join(cwd, '.dsh', 'repositories.json'))
+  rmSync(join(cwd, '.kanon', 'repositories.json'))
+  symlinkSync(join(outside, 'repositories.json'), join(cwd, '.kanon', 'repositories.json'))
   const linked = await describeRepositoriesConfig(fs, cwd)
   assert.equal(linked.error, 'repository-path-unavailable')
+})
+
+test('loadWorkspaceJson and writeWorkspaceJson honor an explicit configDir while defaulting to .kanon', async t => {
+  assert.equal(REPOSITORIES_CONFIG_DIR, '.kanon')
+  assert.equal(REPOSITORIES_CONFIG_FILE, 'repositories.json')
+  const cwd = tempWorkspace(t)
+  const target = await fs.resolve(cwd)
+  const parse = (raw: unknown) => raw as { mode: string }
+  await writeWorkspaceJson(fs, target, 'panel.json', undefined, { mode: 'custom' }, 'scope-1', undefined, '.dsh')
+  assert.deepEqual(JSON.parse(readFileSync(join(cwd, '.dsh', 'panel.json'), 'utf8')), { mode: 'custom' })
+  const loaded = await loadWorkspaceJson(fs, target, 'panel.json', { mode: 'default' }, parse, undefined, '.dsh')
+  assert.deepEqual(loaded.value, { mode: 'custom' })
+  const absentDefault = await loadWorkspaceJson(fs, target, 'panel.json', { mode: 'default' }, parse)
+  assert.equal(absentDefault.revision, 'absent')
+  for (const badDir of ['', '.', '..', '.dsh/sub', '.dsh\\sub', 'a\0b']) {
+    const bad = await loadWorkspaceJson(fs, target, 'panel.json', { mode: 'default' }, parse, undefined, badDir)
+    assert.equal(bad.error, 'repository-path-unavailable', badDir)
+  }
 })
 
 test('probeUnlistedHint stays depth-2 lightweight and scanUnlistedRepositories groups containers while deduplicating worktrees', async t => {

@@ -5,7 +5,7 @@ export default Object.freeze({
   'error.network': 'Could not reach the Host.',
   'error.internal': 'The repository request could not be completed.',
   'error.timeout': 'The request timed out.',
-  'error.repositoryConfigInvalid': 'Repository settings are invalid. Check .dsh/repositories.json in the workspace folder.',
+  'error.repositoryConfigInvalid': 'Repository settings are invalid. Check .kanon/repositories.json in the workspace folder.',
   'error.repositoryConfigConflict': 'Repository settings changed on disk. Reload before saving.',
   'error.repositoryConfigWriteFailed': 'Repository settings could not be saved.',
   'error.repositoryPathUnavailable': 'This path is unavailable or does not match the selected rule type.',

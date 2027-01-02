@@ -5,7 +5,7 @@ export default Object.freeze({
   'error.network': '无法连接到 Host。',
   'error.internal': '仓库配置请求无法完成。',
   'error.timeout': '请求超时。',
-  'error.repositoryConfigInvalid': '仓库配置无效。请检查工作区目录下的 .dsh/repositories.json。',
+  'error.repositoryConfigInvalid': '仓库配置无效。请检查工作区目录下的 .kanon/repositories.json。',
   'error.repositoryConfigConflict': '磁盘上的仓库配置已更改。请重新加载后再保存。',
   'error.repositoryConfigWriteFailed': '无法保存仓库配置。',
   'error.repositoryPathUnavailable': '此路径不可用，或与所选规则类型不符。',

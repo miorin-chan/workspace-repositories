@@ -25,14 +25,14 @@ export interface ConfigPathEntry {
   available: boolean
 }
 
-/** Discovery rules persisted in `<workspace>/.dsh/repositories.json`. */
+/** Discovery rules persisted in `<workspace>/.kanon/repositories.json`. */
 export interface RepositoriesRules {
   scanDirectories: readonly string[]
   repositories: readonly string[]
   repositoryLimit: RepositoryLimit
 }
 
-/** Described `.dsh/repositories.json` state returned to configuration editors. */
+/** Described `.kanon/repositories.json` state returned to configuration editors. */
 export interface RepositoriesConfigDescription {
   scanDirectories: ConfigPathEntry[]
   repositories: ConfigPathEntry[]

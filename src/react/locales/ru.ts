@@ -5,7 +5,7 @@ export default Object.freeze({
   'error.network': 'Не удалось связаться с хостом.',
   'error.internal': 'Не удалось выполнить запрос репозиториев.',
   'error.timeout': 'Превышено время ожидания запроса.',
-  'error.repositoryConfigInvalid': 'Настройки репозиториев недействительны. Проверьте .dsh/repositories.json в рабочем каталоге.',
+  'error.repositoryConfigInvalid': 'Настройки репозиториев недействительны. Проверьте .kanon/repositories.json в рабочем каталоге.',
   'error.repositoryConfigConflict': 'Настройки репозиториев изменились на диске. Загрузите их заново перед сохранением.',
   'error.repositoryConfigWriteFailed': 'Не удалось сохранить настройки репозиториев.',
   'error.repositoryPathUnavailable': 'Этот путь недоступен или не соответствует выбранному типу правила.',

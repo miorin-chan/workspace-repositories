@@ -1,5 +1,5 @@
 /**
- * Shared modal dialog editing `<workspace>/.dsh/repositories.json`.
+ * Shared modal dialog editing `<workspace>/.kanon/repositories.json`.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -195,7 +195,7 @@ function RepositorySources({
   )
 }
 
-/** Shared modal dialog editing `<workspace>/.dsh/repositories.json`. */
+/** Shared modal dialog editing `<workspace>/.kanon/repositories.json`. */
 export function RepositoryConfigDialog({
   api,
   cwd,

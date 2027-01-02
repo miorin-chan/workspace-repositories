@@ -5,7 +5,7 @@ Package-specific rules for `@miorin/workspace-repositories`, supplementing the e
 
 ## Scope
 
-- This package is a host-agnostic library for workspace repository discovery, `.dsh/repositories.json` persistence,
+- This package is a host-agnostic library for workspace repository discovery, `.kanon/repositories.json` persistence,
   and the shared React management dialog.
 - Keep zero runtime or declaration dependency on `@deepseek-ai/*`, and keep `./core` and `./react` free
   of Node.js runtime or type imports.

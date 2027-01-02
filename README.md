@@ -13,7 +13,12 @@ and shared React configuration dialog for Git and Jujutsu repositories.
   recursive depth-1 Git/Jujutsu discovery, pure-FS worktree detection, lightweight depth-2 hint probe,
   and container-grouped manual deep scan.
 - `@miorin/workspace-repositories/react` — pluggable `<RepositoryConfigDialog>`, stylesheet helper,
-  primitives adapter, and 8-locale dictionaries.
+  React Context primitives (`WorkspaceRepositoriesProvider`, `useWorkspaceRepositoryPrimitives`),
+  and locale formatting helpers (defaults to English unless `t` is passed).
+- `@miorin/workspace-repositories/react/locales` — full 8-locale dictionary aggregator
+  and `createWorkspaceRepoTranslator`.
+- `@miorin/workspace-repositories/react/locales/<lang>` — individual dictionary modules for `en`, `zh`,
+  `ja`, `de`, `es`, `fr`, `pt`, and `ru`.
 
 ## Integrating repository settings
 
@@ -24,6 +29,11 @@ Pass the `describeRepositoriesConfig` response to the dialog, including `migrati
 Forward the revision and the dialog payload to `saveRepositoriesConfig`.
 Only send `migrate: true` after explicit confirmation, even when `migration.gitPaths` is empty.
 Reload discovery after saving.
+
+Wrap `<RepositoryConfigDialog>` in `<WorkspaceRepositoriesProvider primitives={...}>`,
+or pass the `primitives` prop directly, to inject host UI components without global mutable state.
+Pass `t` (for example `createWorkspaceRepoTranslator(locale)` from `./react/locales` or a host translator backed
+by `./react/locales/<lang>`) when rendering non-English copy.
 
 ## Development
 

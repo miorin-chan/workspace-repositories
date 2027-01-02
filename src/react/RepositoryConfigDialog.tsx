@@ -2,7 +2,7 @@
  * Shared modal dialog editing `<workspace>/.dsh/repositories.json`.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent, ReactNode, SelectHTMLAttributes } from 'react'
 
 import { DIRECTORY_CHECK_MAX, parseRepositoryLimit, REPOSITORY_CONFIG_PATH_MAX, REPOSITORY_LIMIT_DEFAULT } from '../core/limits.js'
@@ -18,9 +18,13 @@ import type {
   UnlistedDirectoryGroup,
   UnlistedScanResult,
 } from '../core/protocol.js'
-import { createWorkspaceRepoTranslator, formatCount, formatDialogError, formatPlural } from './locales.js'
-import type { WorkspaceRepoTranslate } from './locales.js'
-import { Button, Input, SegmentedControl, StateDot, Tooltip } from './primitives.js'
+import en from './locales/en.js'
+import { formatCount, formatDialogError, formatPlural, interpolate } from './locales/format.js'
+import type { WorkspaceRepoTranslate } from './locales/format.js'
+import { Button, Input, SegmentedControl, StateDot, Tooltip, WorkspaceRepositoriesProvider } from './primitives.js'
+import type { WorkspaceRepositoryPrimitives } from './primitives.js'
+
+const defaultT: WorkspaceRepoTranslate = (key, params) => interpolate(en[key] ?? key, params)
 
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 const LIMIT_CHOICES: readonly RepositoryLimit[] = [REPOSITORY_LIMIT_DEFAULT, 100, 200, 500, 'unlimited']
@@ -63,8 +67,10 @@ export interface RepositoryConfigDialogProps {
   onCancel: () => void
   onSaved: () => void
   locale?: string
-  /** Optional translator override; defaults to the built-in 8-locale dictionary. */
+  /** Optional translator override; defaults to the built-in English dictionary. */
   t?: WorkspaceRepoTranslate
+  /** Optional host UI primitive overrides scoped to this dialog subtree; `null` restores local fallbacks. */
+  primitives?: WorkspaceRepositoryPrimitives | null
 }
 
 interface ConfigDraft {
@@ -201,9 +207,15 @@ export function RepositoryConfigDialog({
   onSaved,
   locale,
   t: customTranslate,
+  primitives,
 }: RepositoryConfigDialogProps) {
-  const defaultT = useMemo(() => createWorkspaceRepoTranslator(locale), [locale])
   const t = customTranslate ?? defaultT
+  const migrationT: WorkspaceRepoTranslate = customTranslate === undefined
+    ? defaultT
+    : (key, params) => {
+      const value = customTranslate(key, params)
+      return value === key ? defaultT(key, params) : value
+    }
 
   const formRef = useRef<HTMLFormElement | null>(null)
   const headingRef = useRef<HTMLHeadingElement | null>(null)
@@ -485,7 +497,7 @@ export function RepositoryConfigDialog({
     else map.set(key, button)
   }
 
-  return (
+  const dialog = (
     <div
       className="ws-repo-dialog-layer"
       onPointerDown={(event: PointerEvent<HTMLDivElement>) => { if (event.target === event.currentTarget && !saving) onCancel() }}
@@ -521,10 +533,10 @@ export function RepositoryConfigDialog({
             <>
               {config?.migration && (
                 <section className="ws-repo-section ws-repo-migration">
-                  <p>{defaultT('repositoryConfig.migration')}</p>
+                  <p>{migrationT('repositoryConfig.migration')}</p>
                   {config.migration.gitPaths.length > 0 && (
                     <>
-                      <p>{defaultT('repositoryConfig.migrationGit')}</p>
+                      <p>{migrationT('repositoryConfig.migrationGit')}</p>
                       <ul>{config.migration.gitPaths.map(path => (
                         <li key={path}><code><bdi>{path}</bdi></code></li>
                       ))}</ul>
@@ -533,7 +545,7 @@ export function RepositoryConfigDialog({
                   <label>
                     <input type="checkbox" data-migrate="" checked={migrate} disabled={!editing}
                       onChange={event => setMigrate(event.target.checked)} />
-                    {defaultT('repositoryConfig.migrationConfirm')}
+                    {migrationT('repositoryConfig.migrationConfirm')}
                   </label>
                 </section>
               )}
@@ -721,4 +733,7 @@ export function RepositoryConfigDialog({
       </form>
     </div>
   )
+  return primitives === undefined
+    ? dialog
+    : <WorkspaceRepositoriesProvider primitives={primitives}>{dialog}</WorkspaceRepositoriesProvider>
 }

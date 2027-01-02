@@ -1,9 +1,9 @@
 /**
- * Host-provided UI primitives with token-styled local fallbacks.
+ * Host-provided UI primitives supplied via React Context with token-styled local fallbacks.
  * Keeps `@miorin/workspace-repositories/react` independent of `@deepseek-ai/*`.
  */
 
-import { cloneElement, createElement as h, forwardRef } from 'react'
+import { cloneElement, createContext, createElement as h, forwardRef, useContext } from 'react'
 import type {
   ButtonHTMLAttributes,
   ComponentType,
@@ -33,11 +33,23 @@ export interface WorkspaceRepositoryPrimitives {
   Tooltip?: unknown
 }
 
-let provided: WorkspaceRepositoryPrimitives | null = null
+export interface WorkspaceRepositoriesProviderProps {
+  primitives: WorkspaceRepositoryPrimitives | null
+  children?: ReactNode
+}
 
-/** Install host UI primitives before rendering `<RepositoryConfigDialog>`; `null` restores local fallbacks. */
-export function provideWorkspaceRepositoryPrimitives(primitives: WorkspaceRepositoryPrimitives | null): void {
-  provided = primitives
+const PrimitivesContext = createContext<WorkspaceRepositoryPrimitives | null>(null)
+
+/** Provide host UI primitives to `<RepositoryConfigDialog>` subtrees; `null` restores local fallbacks. */
+export function WorkspaceRepositoriesProvider({ primitives, children }: WorkspaceRepositoriesProviderProps) {
+  return h(PrimitivesContext.Provider, { value: primitives }, children)
+}
+
+/** Read host UI primitives from React Context, letting the test override hook take precedence. */
+export function useWorkspaceRepositoryPrimitives(): WorkspaceRepositoryPrimitives | null {
+  const fromContext = useContext(PrimitivesContext)
+  const testPrimitives = (globalThis as { __ATELIER_TEST_PRIMITIVES__?: WorkspaceRepositoryPrimitives }).__ATELIER_TEST_PRIMITIVES__
+  return testPrimitives ?? fromContext
 }
 
 const isComponent = (value: unknown): boolean =>
@@ -53,6 +65,7 @@ export const Button = forwardRef<HTMLButtonElement, PrimitiveButtonProps>(functi
   { variant = 'ghost', size = 'md', icon, className, children, ...rest },
   ref,
 ) {
+  const provided = useWorkspaceRepositoryPrimitives()
   if (isComponent(provided?.Button)) {
     const Comp = provided!.Button as ForwardRefExoticComponent<PrimitiveButtonProps & RefAttributes<HTMLButtonElement>>
     return h(Comp, { ref, variant, size, icon, className, ...rest }, children)
@@ -69,6 +82,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   { className, ...rest },
   ref,
 ) {
+  const provided = useWorkspaceRepositoryPrimitives()
   const frame = className ? `ws-repo-input ${className}` : 'ws-repo-input'
   if (isComponent(provided?.Input)) {
     const Comp = provided!.Input as ForwardRefExoticComponent<InputHTMLAttributes<HTMLInputElement> & RefAttributes<HTMLInputElement>>
@@ -92,6 +106,7 @@ export interface PrimitiveSegmentedControlProps<Value extends string> {
 }
 
 export function SegmentedControl<Value extends string>(props: PrimitiveSegmentedControlProps<Value>) {
+  const provided = useWorkspaceRepositoryPrimitives()
   if (isComponent(provided?.SegmentedControl)) {
     const Comp = provided!.SegmentedControl as ComponentType<PrimitiveSegmentedControlProps<Value>>
     return h(Comp, props)
@@ -130,6 +145,7 @@ export function SegmentedControl<Value extends string>(props: PrimitiveSegmented
 }
 
 export function StateDot({ state, size }: { state: StateDotState; size?: number }) {
+  const provided = useWorkspaceRepositoryPrimitives()
   if (isComponent(provided?.StateDot)) {
     const Comp = provided!.StateDot as ComponentType<{ state: StateDotState; size?: number }>
     return h(Comp, { state, size })
@@ -159,6 +175,7 @@ export function Tooltip({
   onlyWhenClipped?: boolean
   children?: ReactElement
 }): ReactElement | null {
+  const provided = useWorkspaceRepositoryPrimitives()
   if (children === undefined) return null
   if (isComponent(provided?.Tooltip)) {
     const Comp = provided!.Tooltip as ComponentType<Record<string, unknown>>

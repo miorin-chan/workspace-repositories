@@ -1,9 +1,10 @@
 /**
  * Compile src/ to dist/.
  *
- *   src/<path>.ts(x)  -> dist/<path>.js     ES module per source file (esbuild, no bundling)
- *   src/<path>.css    -> dist/<path>.css.js ES module whose default export is the stylesheet text
- *   src/<path>.ts(x)  -> dist/<path>.d.ts   declarations (tsc)
+ *   src/<path>.ts(x)  -> dist/<path>.js        ES module per source file (esbuild, no bundling)
+ *   src/<path>.css    -> dist/<path>.css.js    ES module exporting the minified stylesheet text
+ *                        dist/<path>.css.d.ts  declaration for the generated stylesheet module
+ *   src/<path>.ts(x)  -> dist/<path>.d.ts      declarations (tsc)
  *
  *   node scripts/build.mts           write dist/
  *   node scripts/build.mts --check   fail when dist/ is missing or stale
@@ -18,6 +19,7 @@ import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const { transform }: typeof import('esbuild') = require('esbuild')
+const ts: typeof import('typescript') = require('typescript')
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const src = join(root, 'src')
@@ -36,41 +38,72 @@ async function walk(dir: string, prefix = ''): Promise<string[]> {
   const nested = await Promise.all(entries.map(async entry => {
     const path = prefix === '' ? entry.name : `${prefix}/${entry.name}`
     if (entry.isDirectory()) return walk(dir, path)
-    return entry.isFile() ? [path] : []
+    if (!entry.isFile()) throw new Error(`Unsupported file entry in ${dir}: ${path}`)
+    return [path]
   }))
   return nested.flat().sort()
 }
 
+function rewriteSpecifier(specifier: string): string {
+  if (!specifier.startsWith('./') && !specifier.startsWith('../')) return specifier
+  if (specifier.endsWith('.jsx')) return `${specifier.slice(0, -4)}.js`
+  if (specifier.endsWith('.css')) return `${specifier}.js`
+  return specifier
+}
+
 function rewriteSpecifiers(code: string): string {
-  return code
-    .replace(/((?:from|import)\s*\(?\s*["'])(\.{1,2}\/[^"']+)\.jsx(["'])/g, '$1$2.js$3')
-    .replace(/((?:from|import)\s*\(?\s*["'])(\.{1,2}\/[^"']+)\.css(["'])/g, '$1$2.css.js$3')
+  const { importedFiles } = ts.preProcessFile(code, true, true)
+  const edits = importedFiles
+    .map(file => {
+      const next = rewriteSpecifier(file.fileName)
+      if (next === file.fileName) return null
+      const quote = code[file.pos]
+      const start = file.pos + 1
+      const end = start + file.fileName.length
+      if ((quote !== "'" && quote !== '"') || code.slice(start, end) !== file.fileName || code[end] !== quote) {
+        throw new Error(`Cannot rewrite non-literal module specifier ${JSON.stringify(file.fileName)} at offset ${file.pos}`)
+      }
+      return { start, end, next }
+    })
+    .filter((edit): edit is { start: number; end: number; next: string } => edit !== null)
+    .sort((a, b) => b.start - a.start)
+  let out = code
+  for (const { start, end, next } of edits) {
+    out = out.slice(0, start) + next + out.slice(end)
+  }
+  return out
 }
 
 async function compile(outDir: string): Promise<void> {
   const files = await walk(src)
   await Promise.all(files.map(async path => {
     const source = await readFile(join(src, path), 'utf8')
-    let out: string | undefined
-    let code: string | undefined
     if (path.endsWith('.css')) {
-      out = `${path}.js`
-      code = `export default ${JSON.stringify(source)}\n`
-    } else if (/\.tsx?$/.test(path) && !path.endsWith('.d.ts')) {
-      out = path.replace(/\.tsx?$/, '.js')
-      const result = await transform(source, {
-        loader: path.endsWith('.tsx') ? 'tsx' : 'ts',
-        format: 'esm',
+      const minified = await transform(source, {
+        loader: 'css',
+        minify: true,
         target: 'es2022',
-        jsx: 'automatic',
         sourcefile: path,
-        legalComments: 'inline',
       })
-      code = rewriteSpecifiers(result.code)
+      const jsOut = join(outDir, `${path}.js`)
+      const dtsOut = join(outDir, `${path}.d.ts`)
+      await mkdir(dirname(jsOut), { recursive: true })
+      await writeFile(jsOut, `export default ${JSON.stringify(minified.code.trimEnd())}\n`)
+      await writeFile(dtsOut, 'declare const css: string\nexport default css\n')
+      return
     }
-    if (out === undefined || code === undefined) return
+    if (!/\.tsx?$/.test(path) || path.endsWith('.d.ts')) return
+    const out = path.replace(/\.tsx?$/, '.js')
+    const result = await transform(source, {
+      loader: path.endsWith('.tsx') ? 'tsx' : 'ts',
+      format: 'esm',
+      target: 'es2022',
+      jsx: 'automatic',
+      sourcefile: path,
+      legalComments: 'inline',
+    })
     await mkdir(dirname(join(outDir, out)), { recursive: true })
-    await writeFile(join(outDir, out), code)
+    await writeFile(join(outDir, out), rewriteSpecifiers(result.code))
   }))
   execFileSync(process.execPath, [tsc, '-p', join(root, 'tsconfig.build.json'), '--declarationDir', outDir], {
     cwd: root,
@@ -78,7 +111,9 @@ async function compile(outDir: string): Promise<void> {
   })
   await Promise.all((await walk(outDir)).filter(path => path.endsWith('.d.ts')).map(async path => {
     const file = join(outDir, path)
-    await writeFile(file, rewriteSpecifiers(await readFile(file, 'utf8')))
+    const original = await readFile(file, 'utf8')
+    const rewritten = rewriteSpecifiers(original)
+    if (rewritten !== original) await writeFile(file, rewritten)
   }))
 }
 

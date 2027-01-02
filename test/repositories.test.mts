@@ -27,8 +27,16 @@ import {
   saveRepositoriesConfig,
   scanUnlistedRepositories,
 } from '../dist/node/index.js'
-import { provideWorkspaceRepositoryPrimitives, workspaceRepositoriesStyles } from '../dist/react/index.js'
-import { Input } from '../dist/react/primitives.js'
+import React, { createElement as h } from 'react'
+import type { ReactElement, ReactNode } from 'react'
+import {
+  RepositoryConfigDialog,
+  WorkspaceRepositoriesProvider,
+  workspaceRepositoriesStyles,
+} from '../dist/react/index.js'
+import { createWorkspaceRepoTranslator } from '../dist/react/locales.js'
+import { Input, useWorkspaceRepositoryPrimitives } from '../dist/react/primitives.js'
+import type { WorkspaceRepositoryPrimitives } from '../dist/react/primitives.js'
 
 const fs = createNodeFileSystem()
 
@@ -439,24 +447,172 @@ test('the dialog keeps its two scroll areas from showing needless scrollbars', (
   // A content-box host input frame at full width pushes the body into sideways scrolling.
   assert.match(declarations('.ws-repo-input'), /box-sizing:\s*border-box/u)
   // A shrinkable area beside the body loses a few pixels in a short panel and scrolls by just those.
-  assert.match(declarations('.ws-repo-dialog > :not(.ws-repo-body)'), /flex:\s*none/u)
+  assert.match(declarations('.ws-repo-dialog>:not(.ws-repo-body)'), /flex:\s*none/u)
 })
 
 test('dialog button classes outrank the host button, and hidden content stays hidden', () => {
   const css = workspaceRepositoriesStyles('--dsw')
   // One class ties with the host button's own class, and the host stylesheet loads later.
-  assert.match(css, /\.ws-repo-dialog button\.ws-repo-disclosure \{[^}]*justify-content:\s*space-between/u)
-  assert.match(css, /\.ws-repo-dialog button\.ws-repo-button-icon \{[^}]*padding-inline:\s*6px/u)
+  assert.match(css, /\.ws-repo-dialog button\.ws-repo-disclosure\s*\{[^}]*justify-content:\s*space-between/u)
+  assert.match(css, /\.ws-repo-dialog button\.ws-repo-button-icon\s*\{[^}]*padding-inline:\s*6px/u)
   // `.ws-repo-section ul` sets `display`, which beats the browser's own rule for `hidden`.
-  assert.match(css, /\.ws-repo-dialog \[hidden\] \{\s*display:\s*none/u)
+  assert.match(css, /\.ws-repo-dialog \[hidden\]\s*\{\s*display:\s*none/u)
 })
 
-test('every text field carries the shared frame class, host-provided or fallback', t => {
-  t.after(() => provideWorkspaceRepositoryPrimitives(null))
-  const { render } = Input as unknown as { render: (props: object, ref: null) => { props: { className: string } } }
-  const classes = () => render({ className: 'own' }, null).props.className.split(' ')
-  provideWorkspaceRepositoryPrimitives(null)
-  assert.deepEqual(classes(), ['ws-repo-input-fallback', 'ws-repo-input', 'own'])
-  provideWorkspaceRepositoryPrimitives({ Input: () => null })
-  assert.deepEqual(classes(), ['ws-repo-input', 'own'])
+const CONTEXT_TYPE = Symbol.for('react.context')
+const FORWARD_REF_TYPE = Symbol.for('react.forward_ref')
+const FRAGMENT_TYPE = Symbol.for('react.fragment')
+
+type ElementNode = ReactElement<Record<string, unknown>>
+
+function renderTree(node: ReactNode, contexts: Map<unknown, unknown> = new Map()): ReactNode {
+  const internals = (React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: { H: unknown }
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+  const previous = internals.H
+  let activeContexts = contexts
+  const dispatcher = {
+    useContext<T>(ctx: { _currentValue: T }): T {
+      return activeContexts.has(ctx) ? activeContexts.get(ctx) as T : ctx._currentValue
+    },
+    useState<T>(initial: T | (() => T)): [T, () => void] {
+      const value = typeof initial === 'function' ? (initial as () => T)() : initial
+      return [value, () => {}]
+    },
+    useRef<T>(initial: T): { current: T } {
+      return { current: initial }
+    },
+    useEffect(): void {},
+  }
+  const visit = (value: ReactNode, stack: Map<unknown, unknown>): ReactNode => {
+    if (Array.isArray(value)) return value.map(item => visit(item, stack))
+    if (typeof value !== 'object' || value === null || !('$$typeof' in value)) return value
+    const element = value as ElementNode
+    const type: unknown = element.type
+    if (type === FRAGMENT_TYPE) return visit(element.props.children as ReactNode, stack)
+    if (typeof type === 'object' && type !== null && '$$typeof' in type) {
+      const typed = type as { $$typeof: symbol; render?: (props: Record<string, unknown>, ref: null) => ReactNode }
+      if (typed.$$typeof === CONTEXT_TYPE) {
+        const next = new Map(stack)
+        next.set(type, element.props.value)
+        return visit(element.props.children as ReactNode, next)
+      }
+      if (typed.$$typeof === FORWARD_REF_TYPE && typeof typed.render === 'function') {
+        activeContexts = stack
+        internals.H = dispatcher
+        const rendered = typed.render(element.props, null)
+        internals.H = previous
+        return visit(rendered, stack)
+      }
+    }
+    if (typeof type === 'function') {
+      activeContexts = stack
+      internals.H = dispatcher
+      const rendered = (type as (props: Record<string, unknown>) => ReactNode)(element.props)
+      internals.H = previous
+      return visit(rendered, stack)
+    }
+    if ('children' in element.props) {
+      return { ...element, props: { ...element.props, children: visit(element.props.children as ReactNode, stack) } }
+    }
+    return element
+  }
+  try {
+    return visit(node, contexts)
+  } finally {
+    internals.H = previous
+  }
+}
+
+function findElements(node: ReactNode, match: (el: ElementNode) => boolean): ElementNode[] {
+  if (Array.isArray(node)) return node.flatMap(item => findElements(item, match))
+  if (typeof node !== 'object' || node === null || !('$$typeof' in node)) return []
+  const element = node as ElementNode
+  const self = match(element) ? [element] : []
+  return [...self, ...findElements(element.props.children as ReactNode, match)]
+}
+
+test('primitives context isolates sibling trees, supports null reset, and honors the test override', t => {
+  const globals = globalThis as { __ATELIER_TEST_PRIMITIVES__?: WorkspaceRepositoryPrimitives }
+  t.after(() => { delete globals.__ATELIER_TEST_PRIMITIVES__ })
+
+  const hostInput = (props: { className?: string }) => h('input', { 'data-host-input': '', className: props.className })
+  const tree = renderTree(h(
+    React.Fragment,
+    null,
+    h(Input, { className: 'plain' }),
+    h(
+      WorkspaceRepositoriesProvider,
+      { primitives: { Input: hostInput } },
+      h(Input, { className: 'host' }),
+      h(WorkspaceRepositoriesProvider, { primitives: null }, h(Input, { className: 'reset' })),
+    ),
+    h(Input, { className: 'after' }),
+  ))
+  const byClass = (suffix: string) => findElements(tree, el => typeof el.props.className === 'string' && el.props.className.endsWith(suffix))[0]
+  assert.deepEqual(String(byClass('plain').props.className).split(' '), ['ws-repo-input-fallback', 'ws-repo-input', 'plain'])
+  assert.deepEqual(String(byClass('host').props.className).split(' '), ['ws-repo-input', 'host'])
+  assert.deepEqual(String(byClass('reset').props.className).split(' '), ['ws-repo-input-fallback', 'ws-repo-input', 'reset'])
+  assert.deepEqual(String(byClass('after').props.className).split(' '), ['ws-repo-input-fallback', 'ws-repo-input', 'after'])
+
+  const override: WorkspaceRepositoryPrimitives = { Button: () => null }
+  globals.__ATELIER_TEST_PRIMITIVES__ = override
+  let seen: WorkspaceRepositoryPrimitives | null = null
+  const Probe = () => { seen = useWorkspaceRepositoryPrimitives(); return null }
+  renderTree(h(WorkspaceRepositoriesProvider, { primitives: { Input: hostInput } }, h(Probe)))
+  assert.equal(seen, override)
+})
+
+test('RepositoryConfigDialog scopes primitives prop and defaults to English without pulling other locales', () => {
+  const api = {
+    getConfig: async () => ({ revision: 'absent', scanDirectories: [], repositories: [], repositoryLimit: 50 }),
+    previewRule: async () => ({ repositories: [], truncated: false }),
+    scanUnlisted: async () => ({ roots: [], directories: [], truncated: false }),
+    saveConfig: async () => ({ revision: 'r1', scanDirectories: [], repositories: [], repositoryLimit: 50 }),
+  }
+  const hostButton = (props: { children?: ReactNode; className?: string }) => h('button', { 'data-host-btn': '', className: props.className }, props.children)
+
+  const englishTree = renderTree(h(RepositoryConfigDialog, {
+    api,
+    cwd: '/ws',
+    repositories: [],
+    truncation: null,
+    locale: 'zh',
+    onCancel: () => {},
+    onSaved: () => {},
+    primitives: { Button: hostButton },
+  }))
+  const titles = findElements(englishTree, el => el.props.id === 'ws-repo-config-title')
+  assert.deepEqual(titles[0].props.children, 'Manage repositories')
+  assert.ok(findElements(englishTree, el => el.props['data-host-btn'] === '').length > 0)
+
+  const zhTree = renderTree(h(RepositoryConfigDialog, {
+    api,
+    cwd: '/ws',
+    repositories: [],
+    truncation: null,
+    locale: 'zh',
+    t: createWorkspaceRepoTranslator('zh'),
+    onCancel: () => {},
+    onSaved: () => {},
+  }))
+  const zhTitles = findElements(zhTree, el => el.props.id === 'ws-repo-config-title')
+  assert.deepEqual(zhTitles[0].props.children, '管理仓库')
+  assert.equal(findElements(zhTree, el => el.props['data-host-btn'] === '').length, 0)
+
+  // Explicit `primitives={null}` overrides an enclosing provider.
+  const overriddenTree = renderTree(h(
+    WorkspaceRepositoriesProvider,
+    { primitives: { Button: hostButton } },
+    h(RepositoryConfigDialog, {
+      api,
+      cwd: '/ws',
+      repositories: [],
+      truncation: null,
+      onCancel: () => {},
+      onSaved: () => {},
+      primitives: null,
+    }),
+  ))
+  assert.equal(findElements(overriddenTree, el => el.props['data-host-btn'] === '').length, 0)
 })

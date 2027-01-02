@@ -1,7 +1,13 @@
-export { WORKSPACE_REPO_DICTIONARIES } from './locales.js'
-export type { TranslateParams, WorkspaceRepoLocale, WorkspaceRepoTranslate } from './locales.js'
-export { provideWorkspaceRepositoryPrimitives } from './primitives.js'
-export type { WorkspaceRepositoryPrimitives } from './primitives.js'
+export {
+  formatCount,
+  formatDialogError,
+  formatPlural,
+  interpolate,
+  normalizeWorkspaceRepoLocale,
+} from './locales/format.js'
+export type { TranslateParams, WorkspaceRepoLocale, WorkspaceRepoTranslate } from './locales/format.js'
+export { useWorkspaceRepositoryPrimitives, WorkspaceRepositoriesProvider } from './primitives.js'
+export type { WorkspaceRepositoriesProviderProps, WorkspaceRepositoryPrimitives } from './primitives.js'
 export { RepositoryConfigDialog } from './RepositoryConfigDialog.js'
 export type {
   DialogApiFailure,

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3 — 2027-01-02
+
+- Split React dictionaries into per-locale `./react/locales/<lang>` subpaths, move host primitive injection
+  to `<WorkspaceRepositoriesProvider>` context, and minify bundled CSS with `.css.d.ts` declarations.
+- Adopt `@miorin/workbench-ui` (`0.1.0`) for shared scoped primitives, modal dialog focus trapping,
+  and built-in IME `Escape` protection.
+- Store shared workspace repository configuration under `.kanon/repositories.json`
+  without legacy `.dsh` migration fallbacks.
+
 ## 0.1.1
 
 - Fix needless scrollbars in `<RepositoryConfigDialog>`:

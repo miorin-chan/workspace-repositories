@@ -14,7 +14,7 @@ import {
   REPOSITORY_LIMIT_DEFAULT,
 } from '../core/limits.js'
 import type { RepositoryLimit } from '../core/limits.js'
-import { validateRelPath, validateRepoPath } from '../core/paths.js'
+import { validateRelPath } from '../core/paths.js'
 import type { RepositoriesRules } from '../core/protocol.js'
 import type { WorkspaceFileSystem, WorkspaceFsTarget, WorkspaceFsVersion, WorkspaceFsWriteIntent } from './fs.js'
 import { sameRepoPath } from './fs.js'
@@ -43,8 +43,6 @@ export interface LoadedWorkspaceJson<T> {
 /** One `.kanon/repositories.json` read: validated rules, optimistic revision, and any load error. */
 export interface LoadedRepositoriesConfig {
   rules: RepositoriesRules
-  /** Former Git selections, for migration only. Presence includes an empty legacy list. */
-  legacyGitPaths?: readonly string[]
   revision: string
   version?: WorkspaceFsVersion
   error?: string
@@ -147,27 +145,6 @@ export async function writeWorkspaceJson(
   }
 }
 
-function readLegacyGitPaths(value: unknown): string[] {
-  if (!Array.isArray(value) || value.length > REPOSITORY_CONFIG_PATH_MAX) {
-    throw new RepositoryConfigError(CONFIG_INVALID, 'Backend preferences must be a list of path and backend pairs.')
-  }
-  const seen = new Set<string>()
-  const gitPaths: string[] = []
-  for (const entry of value as readonly unknown[]) {
-    if (!isRecord(entry) || Object.keys(entry).some(key => key !== 'path' && key !== 'vcs')) {
-      throw new RepositoryConfigError(CONFIG_INVALID, 'Each backend preference names a path and a backend.')
-    }
-    const path = validateRepoPath(entry.path)
-    const vcs = entry.vcs
-    if (path === undefined || (vcs !== 'git' && vcs !== 'jujutsu') || seen.has(path)) {
-      throw new RepositoryConfigError(CONFIG_INVALID, 'Each backend preference names one relative path and a known backend.')
-    }
-    seen.add(path)
-    if (vcs === 'git') gitPaths.push(path)
-  }
-  return gitPaths
-}
-
 function readPathList(value: Record<string, unknown>, key: 'scanDirectories' | 'repositories'): readonly string[] {
   const raw = value[key]
   if (raw !== undefined && !Array.isArray(raw)) {
@@ -204,23 +181,15 @@ export function readRepositoriesRules(value: unknown): RepositoriesRules {
   }
 }
 
-type ConfigData = Pick<LoadedRepositoriesConfig, 'rules' | 'legacyGitPaths'>
-
-function readConfig(value: unknown): ConfigData {
-  if (!isRecord(value) || !Object.hasOwn(value, 'backends')) return { rules: readRepositoriesRules(value) }
-  const { backends, ...rules } = value
-  return { rules: readRepositoriesRules(rules), legacyGitPaths: readLegacyGitPaths(backends) }
-}
-
 /** Load `<cwd>/.kanon/repositories.json` with freshness verification. */
 export async function loadRepositoriesConfig(
   fs: WorkspaceFileSystem,
   cwd: WorkspaceFsTarget,
   signal?: AbortSignal,
 ): Promise<LoadedRepositoriesConfig> {
-  const loaded = await loadWorkspaceJson(fs, cwd, REPOSITORIES_CONFIG_FILE, { rules: DEFAULT_REPOSITORIES_RULES }, readConfig, signal)
+  const loaded = await loadWorkspaceJson(fs, cwd, REPOSITORIES_CONFIG_FILE, DEFAULT_REPOSITORIES_RULES, readRepositoriesRules, signal)
   return {
-    ...loaded.value,
+    rules: loaded.value,
     revision: loaded.revision,
     ...(loaded.version !== undefined ? { version: loaded.version } : {}),
     ...(loaded.error !== undefined ? { error: loaded.error } : {}),

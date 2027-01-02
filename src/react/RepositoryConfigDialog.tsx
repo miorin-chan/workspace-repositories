@@ -210,12 +210,6 @@ export function RepositoryConfigDialog({
   primitives,
 }: RepositoryConfigDialogProps) {
   const t = customTranslate ?? defaultT
-  const migrationT: WorkspaceRepoTranslate = customTranslate === undefined
-    ? defaultT
-    : (key, params) => {
-      const value = customTranslate(key, params)
-      return value === key ? defaultT(key, params) : value
-    }
 
   const formRef = useRef<HTMLFormElement | null>(null)
   const headingRef = useRef<HTMLHeadingElement | null>(null)
@@ -231,7 +225,6 @@ export function RepositoryConfigDialog({
 
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [config, setConfig] = useState<RepositoriesConfigDescription | null>(null)
-  const [migrate, setMigrate] = useState(false)
   const [draft, setDraft] = useState<ConfigDraft | null>(null)
   const [loadError, setLoadError] = useState<DialogApiFailure | null>(null)
   const [saveError, setSaveError] = useState<DialogApiFailure | null>(null)
@@ -255,7 +248,6 @@ export function RepositoryConfigDialog({
     api.getConfig(controller.signal).then(result => {
       if (controller.signal.aborted) return
       setConfig(result)
-      setMigrate(false)
       setDraft({
         scanDirectories: result.scanDirectories,
         repositories: result.repositories,
@@ -295,7 +287,7 @@ export function RepositoryConfigDialog({
   const canPreview = editing && relativePath !== '' && !duplicate && !previewing
   const ruleLimitReached = (draft?.[property].length ?? 0) >= REPOSITORY_CONFIG_PATH_MAX
   const canAdd = editing && !duplicate && !ruleLimitReached && preview !== null && (kind === 'directory' || preview.repositories.length === 1)
-  const canSave = editing && (config?.migration ? migrate : changed)
+  const canSave = editing && changed
 
   const isCovered = (repoPath: string) => draft !== null && (
     draft.repositories.some(entry => entry.path === repoPath)
@@ -453,7 +445,6 @@ export function RepositoryConfigDialog({
         scanDirectories: draft.scanDirectories.map(entry => entry.path),
         repositories: draft.repositories.map(entry => entry.path),
         repositoryLimit: draft.repositoryLimit,
-        ...(migrate && { migrate: true as const }),
       })
       if (controller.signal.aborted) return
       if (result.error) { setSaveError({ code: result.error }); return }
@@ -501,24 +492,6 @@ export function RepositoryConfigDialog({
 
           {draft !== null && configError === null && (
             <>
-              {config?.migration && (
-                <section className="ws-repo-section ws-repo-migration">
-                  <p>{migrationT('repositoryConfig.migration')}</p>
-                  {config.migration.gitPaths.length > 0 && (
-                    <>
-                      <p>{migrationT('repositoryConfig.migrationGit')}</p>
-                      <ul>{config.migration.gitPaths.map(path => (
-                        <li key={path}><code><bdi>{path}</bdi></code></li>
-                      ))}</ul>
-                    </>
-                  )}
-                  <label>
-                    <input type="checkbox" data-migrate="" checked={migrate} disabled={!editing}
-                      onChange={event => setMigrate(event.target.checked)} />
-                    {migrationT('repositoryConfig.migrationConfirm')}
-                  </label>
-                </section>
-              )}
               {draft.scanDirectories.length === 0 && draft.repositories.length === 0 && (
                 <p className="ws-repo-empty">{t('repositoryConfig.none')}</p>
               )}

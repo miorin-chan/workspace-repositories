@@ -120,9 +120,6 @@
   line-height: 18px;
 }
 
-.ws-repo-migration { display: grid; gap: 6px; overflow-wrap: anywhere; }
-.ws-repo-migration label { display: flex; gap: 6px; align-items: baseline; }
-
 .ws-repo-section p,
 .ws-repo-section ul { margin: 0; }
 .ws-repo-section ul {

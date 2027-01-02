@@ -37,8 +37,6 @@ export interface RepositoriesConfigDescription {
   scanDirectories: ConfigPathEntry[]
   repositories: ConfigPathEntry[]
   repositoryLimit: RepositoryLimit
-  /** Present only until legacy tool preferences have been explicitly removed. */
-  migration?: { gitPaths: string[] }
   revision: string
   error?: string
 }
@@ -48,7 +46,6 @@ export interface SaveRepositoriesPayload {
   scanDirectories: string[]
   repositories: string[]
   repositoryLimit: RepositoryLimit
-  migrate?: true
 }
 
 /** One repository discovered inside or enclosing the workspace directory. */
@@ -61,8 +58,6 @@ export interface DiscoveredWorkspaceRepository {
   vcs: string | undefined
   /** Every backend whose marker is present, in precedence order. */
   availableVcs: string[]
-  /** Previously configured as Git. Defer automatic snapshots until migration. */
-  pendingGitMigration?: true
   /** Discovery sources that produced this repository. */
   sources: RepositorySource[]
   /** True when filesystem metadata identifies a linked Git worktree or linked Jujutsu workspace. */

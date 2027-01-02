@@ -168,7 +168,7 @@ test('pure-FS checkout inspection distinguishes primary repos, submodules, and l
   assert.equal(wtJjMeta.primaryRoot, mainJj)
 })
 
-test('legacy Git preferences gate migration without changing the tool or writing on read', async t => {
+test('colocated repositories always choose Jujutsu and legacy backends or migrate fields are rejected', async t => {
   const cwd = tempWorkspace(t)
   const nested = join(cwd, 'group', 'nested')
   const git = join(cwd, 'git')
@@ -177,49 +177,31 @@ test('legacy Git preferences gate migration without changing the tool or writing
   mkdirSync(join(cwd, '.kanon'))
   const config = join(cwd, '.kanon', 'repositories.json')
   const rules = { scanDirectories: ['group'], repositories: ['git'], repositoryLimit: 12 }
-  const legacy = JSON.stringify({ ...rules, backends: ['.', 'group/nested', 'git'].map(path => ({ path, vcs: 'git' })) })
+  const legacy = JSON.stringify({ ...rules, backends: [{ path: '.', vcs: 'git' }] })
   writeFileSync(config, legacy)
-  const old = await describeRepositoriesConfig(fs, cwd)
-  assert.deepEqual(old.migration, { gitPaths: ['.', 'group/nested'] })
-  assert.equal((await findEnclosingRepository(fs, cwd))?.vcs, 'jujutsu')
-  assert.equal((await resolveWorkspaceRepository(fs, cwd, nested))?.vcs, 'jujutsu')
-  assert.equal((await previewRepositoryRule(fs, cwd, 'repository', 'group/nested')).repositories[0].vcs, 'jujutsu')
-  const listing = await discoverWorkspaceRepositories(fs, cwd)
-  assert.deepEqual(listing.repositories.map(r => [r.path, r.vcs, r.pendingGitMigration]), [
-    [cwd, 'jujutsu', true], [git, 'git', undefined], [nested, 'jujutsu', true],
-  ])
-  const save = { ...rules, revision: old.revision }
-  for (const migrate of [undefined, false, 'true', 1]) {
-    await assert.rejects(saveRepositoriesConfig(fs, cwd, null, { ...save, migrate }), { code: 'repository-config-invalid' })
-  }
-  assert.equal(readFileSync(config, 'utf8'), legacy)
-  const stalePayload = { ...save, migrate: true, backends: [] }
-  await assert.rejects(saveRepositoriesConfig(fs, cwd, null, stalePayload), { code: 'repository-config-invalid' })
-  const updated = await saveRepositoriesConfig(fs, cwd, null, { ...save, migrate: true })
-  assert.equal(updated.migration, undefined)
-  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')), rules)
-  assert.ok((await discoverWorkspaceRepositories(fs, cwd)).repositories.every(r => !r.pendingGitMigration))
-  await assert.rejects(saveRepositoriesConfig(fs, cwd, null, { ...save, migrate: true }), { code: 'repository-config-conflict' })
-})
 
-test('legacy fields remain strict and can be removed even without a Git override', async t => {
-  const cwd = tempWorkspace(t)
-  mkdirSync(join(cwd, '.kanon'))
-  const file = join(cwd, '.kanon', 'repositories.json')
-  const jj = { path: '.', vcs: 'jujutsu' }
-  for (const backends of [null, {}, [jj, jj], [{ ...jj, path: '../escape' }], [{ ...jj, vcs: 'bad' }], [{ ...jj, x: 1 }]]) {
-    writeFileSync(file, JSON.stringify({ backends }))
-    assert.equal((await describeRepositoriesConfig(fs, cwd)).error, 'repository-config-invalid')
+  assert.equal((await describeRepositoriesConfig(fs, cwd)).error, 'repository-config-invalid')
+  assert.equal((await findEnclosingRepository(fs, cwd))?.vcs, 'jujutsu')
+  assert.equal((await previewRepositoryRule(fs, cwd, 'repository', 'group/nested')).repositories[0].vcs, 'jujutsu')
+  const invalidListing = await discoverWorkspaceRepositories(fs, cwd)
+  assert.equal(invalidListing.configError, 'repository-config-invalid')
+  assert.equal(readFileSync(config, 'utf8'), legacy)
+
+  writeFileSync(config, JSON.stringify(rules))
+  const current = await describeRepositoriesConfig(fs, cwd)
+  assert.equal(current.error, undefined)
+  assert.equal((await resolveWorkspaceRepository(fs, cwd, nested))?.vcs, 'jujutsu')
+  const listing = await discoverWorkspaceRepositories(fs, cwd)
+  assert.deepEqual(listing.repositories.map(r => [r.path, r.vcs]), [
+    [cwd, 'jujutsu'], [git, 'git'], [nested, 'jujutsu'],
+  ])
+  for (const extra of [{ backends: [] }, { migrate: true }]) {
+    await assert.rejects(
+      saveRepositoriesConfig(fs, cwd, null, { ...rules, revision: current.revision, ...extra }),
+      { code: 'repository-config-invalid' },
+    )
   }
-  for (const backends of [[], [jj]]) {
-    writeFileSync(file, JSON.stringify({ backends }))
-    const old = await describeRepositoriesConfig(fs, cwd)
-    assert.deepEqual(old.migration, { gitPaths: [] })
-    const updated = await saveRepositoriesConfig(fs, cwd, null, {
-      revision: old.revision, scanDirectories: [], repositories: [], repositoryLimit: old.repositoryLimit, migrate: true,
-    })
-    assert.equal(updated.migration, undefined)
-  }
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')), rules)
 })
 
 test('repositories.json save/load enforces validation, symlink containment and conflict detection', async t => {

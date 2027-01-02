@@ -49,7 +49,6 @@ export interface SaveRepositoriesBody {
   scanDirectories: unknown
   repositories: unknown
   repositoryLimit: unknown
-  migrate?: unknown
 }
 
 export interface DiscoverRepositoriesOptions {
@@ -138,10 +137,6 @@ async function listChildDirectories(
     children.push({ path, target: entry.target })
   }
   return { children, exceeded: false }
-}
-
-function isColocated(markers: readonly string[]): boolean {
-  return markers.includes('jujutsu') && markers.includes('git')
 }
 
 async function enclosingRepository(
@@ -293,7 +288,7 @@ export async function discoverWorkspaceRepositories(
 ): Promise<WorkspaceRepositoryListing> {
   const cwdTarget = await requireCwdTarget(fs, cwd, signal)
   const canonicalCwd = fs.processPath(cwdTarget)
-  const { rules, revision, error, legacyGitPaths } = await loadRepositoriesConfig(fs, cwdTarget, signal)
+  const { rules, revision, error } = await loadRepositoriesConfig(fs, cwdTarget, signal)
   const collector = createCollector(fs, cwdTarget, signal, rules.repositoryLimit)
 
   const enclosing = await enclosingRepository(fs, canonicalCwd, signal)
@@ -328,14 +323,6 @@ export async function discoverWorkspaceRepositories(
   await collector.expandNestedDepthOne(canonicalCwd)
 
   const { repositories, truncation } = collector.result()
-  if (legacyGitPaths?.length) {
-    const previous = legacyGitPaths.map(path => join(canonicalCwd, path))
-    for (const repo of repositories) {
-      if (isColocated(repo.availableVcs) && previous.some(path => sameRepoPath(path, repo.path))) {
-        repo.pendingGitMigration = true
-      }
-    }
-  }
   if (options?.inspectCheckouts !== false && repositories.length > 0) {
     await mapLimited(repositories, INSPECT_CONCURRENCY, async repo => {
       const meta = await inspectVcsCheckout(fs, repo.path, repo.availableVcs, signal)
@@ -428,7 +415,7 @@ export async function resolveWorkspaceRepository(
 async function describeConfig(
   fs: WorkspaceFileSystem,
   cwdTarget: WorkspaceFsTarget,
-  { rules, revision, error, legacyGitPaths }: LoadedRepositoriesConfig,
+  { rules, revision, error }: LoadedRepositoriesConfig,
   signal?: AbortSignal,
 ): Promise<RepositoriesConfigDescription> {
   const markersFor = async (relPath: string) => {
@@ -445,16 +432,10 @@ async function describeConfig(
     }
     return entries
   }
-  const gitPaths: string[] = []
-  for (const path of legacyGitPaths ?? []) {
-    const available = await markersFor(path)
-    if (available && isColocated(available)) gitPaths.push(path)
-  }
   return {
     scanDirectories: await describe(rules.scanDirectories, false),
     repositories: await describe(rules.repositories, true),
     repositoryLimit: rules.repositoryLimit,
-    ...(legacyGitPaths && { migration: { gitPaths } }),
     revision,
     ...(error !== undefined ? { error } : {}),
   }
@@ -514,7 +495,7 @@ export async function saveRepositoriesConfig(
   fs: WorkspaceFileSystem,
   cwd: string,
   scopeId: string | null,
-  { revision, migrate, ...submitted }: SaveRepositoriesBody,
+  { revision, ...submitted }: SaveRepositoriesBody,
   signal?: AbortSignal,
 ): Promise<RepositoriesConfigDescription> {
   if (typeof revision !== 'string' || !Array.isArray(submitted.scanDirectories) || !Array.isArray(submitted.repositories)) {
@@ -529,9 +510,6 @@ export async function saveRepositoriesConfig(
   }
   if (current.error !== undefined) {
     throw new RepositoryConfigError('repository-config-invalid', 'Correct the repository configuration file before saving.')
-  }
-  if (migrate !== (current.legacyGitPaths === undefined ? undefined : true)) {
-    throw new RepositoryConfigError('repository-config-invalid', 'Confirm removal of legacy tool preferences before saving.')
   }
 
   const draft = await describeConfig(fs, target, { rules, revision }, signal)

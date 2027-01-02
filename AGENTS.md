@@ -18,5 +18,5 @@ Package-specific rules for `@miorin/workspace-repositories`, supplementing the e
 
 ## Verification
 
-- `npm run build` compiles `src/` to `dist/` and emits `.d.ts` declarations.
-- `npm run check` runs build, TypeScript typecheck, unit and isolation tests, and `--check`.
+- `pnpm run build` compiles `src/` to `dist/` and emits `.d.ts` declarations.
+- `pnpm run check` runs build, TypeScript typecheck, unit and isolation tests, and `--check`.

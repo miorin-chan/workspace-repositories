@@ -37,8 +37,8 @@ by `./react/locales/<lang>`) when rendering non-English copy.
 
 ```sh
 pnpm install --frozen-lockfile
-npm test
-npm run check
+pnpm test
+pnpm run check
 ```
 
 See [DESIGN.md](DESIGN.md) for product boundaries and success criteria.

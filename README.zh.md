@@ -34,8 +34,8 @@
 
 ```sh
 pnpm install --frozen-lockfile
-npm test
-npm run check
+pnpm test
+pnpm run check
 ```
 
 设计边界与成功标准见 [DESIGN.md](DESIGN.md)。
